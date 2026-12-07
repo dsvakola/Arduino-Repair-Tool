@@ -106,6 +106,7 @@ pub fn probe(
             no_erase: false,
             dry_run: true,
             force: false,
+            extra_args: vec![],
         };
         attempts += 1;
         let ev = avrdude::run_job(

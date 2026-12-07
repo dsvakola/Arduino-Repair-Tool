@@ -6,15 +6,19 @@ import {
   type NextAction,
   type PortInfo,
 } from "../api";
+import { blinkPanel } from "./blink";
 import { showMenu } from "./contextmenu";
 import { setStatus } from "./statusbar";
 
 const NEXT_TEXT: Record<NextAction, string> = {
   none: "",
-  uploadTest: "Next: upload the Blink test (available in a later version of this tool).",
-  ispRepair: "Next: guided ISP repair (available in a later version of this tool).",
+  uploadTest: "Next: upload the Blink test to confirm the board runs a program.",
+  ispRepair: "Next: use the ISP repair tab to burn the bootloader.",
   changeCable: "Next: change the cable or USB port, then run the check again.",
   closeOtherPrograms: "Next: close other programs using the board, then run the check again.",
+  checkWiring: "",
+  replaceChip: "",
+  burnBootloader: "",
 };
 
 let log: string[] = [];
@@ -65,6 +69,16 @@ function renderReport(r: DiagReport): void {
     card.append(ol);
   }
   if (NEXT_TEXT[d.next]) card.append(text("p", NEXT_TEXT[d.next], "next"));
+  if (d.next === "uploadTest" && r.port && r.probe?.signature && ["1E950F", "1E9307"].includes(r.probe.signature) && r.probe.programmer && r.probe.baud) {
+    card.append(
+      blinkPanel({
+        port: r.port.port,
+        signature: r.probe.signature,
+        programmer: r.probe.programmer,
+        baud: r.probe.baud,
+      }),
+    );
+  }
   if (r.probe?.signature) {
     card.append(
       text("p", `Chip signature ${r.probe.signature}${r.probe.chip ? ` (${r.probe.chip})` : ""}`, "meta"),

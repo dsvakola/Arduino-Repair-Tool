@@ -76,3 +76,6 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .w-gnd { stroke: #6b7785; fill: #6b7785; } .w-power { stroke: #d6336c; fill: #d6336c; }
 .wire-table { border-collapse: collapse; margin: 0 0 12px; }
 .wire-table th, .wire-table td { text-align: left; padding: 4px 18px 4px 0; border-bottom: 1px solid var(--line); }
+.plan { margin: 0 0 12px; padding-left: 22px; }
+.plan li { margin-bottom: 3px; }
+.blink-panel { margin-top: 12px; }

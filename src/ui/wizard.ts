@@ -1,20 +1,27 @@
 import {
   detectUsbState,
+  getBurnPlan,
   ispProgrammerJob,
   listIspTargets,
   runAvrdude,
+  runBurn,
+  runDiagnosis,
   runIspTest,
+  type DiagReport,
   type Diagnosis,
   type IspTarget,
+  type RepairResult,
   type PortInfo,
 } from "../api";
+import { blinkPanel, resultCard } from "./blink";
 import { showMenu } from "./contextmenu";
 import { setStatus } from "./statusbar";
 import { buildWiringMap, wiresFor, wiringText } from "./wiringmap";
 
-const STEP_TITLES = ["Faulty board", "Programmer board", "Wiring", "Test connection"];
+const STEP_TITLES = ["Faulty board", "Programmer board", "Wiring", "Test connection", "Burn bootloader", "Finish"];
+const LAST_STEP = STEP_TITLES.length - 1;
 const NEXT_TEXT: Record<string, string> = {
-  burnBootloader: "Next: burn the bootloader (available in a later version of this tool).",
+  burnBootloader: "Next: continue to burn the bootloader.",
   checkWiring: "Next: correct the problem above, then test again.",
   replaceChip: "Next: replace the ATmega328P chip (guide in a later version of this tool).",
   closeOtherPrograms: "Next: close other programs using the board, then test again.",
@@ -33,6 +40,13 @@ interface State {
   log: string[];
   result: { text: string; severity: string; diagnosis: Diagnosis } | null;
   message: string;
+  signature: string;
+  backup: boolean;
+  confirmBurn: boolean;
+  burnPlan: string[];
+  burnResult: RepairResult | null;
+  stage: string;
+  finish: DiagReport | null;
 }
 
 const s: State = {
@@ -48,6 +62,13 @@ const s: State = {
   log: [],
   result: null,
   message: "",
+  signature: "",
+  backup: true,
+  confirmBurn: false,
+  burnPlan: [],
+  burnResult: null,
+  stage: "",
+  finish: null,
 };
 let ports: PortInfo[] = [];
 let root: HTMLElement;
@@ -71,7 +92,9 @@ function canNext(): boolean {
   if (s.busy) return false;
   if (s.step === 1) return s.programmerReady && s.port !== "";
   if (s.step === 2) return s.wiringChecked;
-  return s.step < 3;
+  if (s.step === 3) return s.result?.diagnosis.next === "burnBootloader" && s.signature !== "";
+  if (s.step === 4) return s.burnResult?.success === true;
+  return s.step < LAST_STEP;
 }
 
 function render(): void {
@@ -87,6 +110,8 @@ function render(): void {
   if (s.step === 1) body.append(...stepProgrammer());
   if (s.step === 2) body.append(...stepWiring(t));
   if (s.step === 3) body.append(...stepTest());
+  if (s.step === 4) body.append(...stepBurn());
+  if (s.step === LAST_STEP) body.append(...stepFinish());
 
   const back = h("button", { type: "button", textContent: "Back", disabled: s.step === 0 || s.busy });
   back.dataset.status = "Go to the previous step.";
@@ -95,14 +120,16 @@ function render(): void {
   next.dataset.status = "Go to the next step.";
   next.addEventListener("click", () => go(s.step + 1));
   const nav = h("div", { cls: "wiz-nav" }, back);
-  if (s.step < 3) nav.append(next);
+  if (s.step < LAST_STEP) nav.append(next);
 
   root.replaceChildren(stepper, body, nav);
 }
 
 function go(step: number): void {
-  s.step = Math.max(0, Math.min(3, step));
+  s.step = Math.max(0, Math.min(LAST_STEP, step));
   s.confirmFlash = false;
+  s.confirmBurn = false;
+  if (s.step === 4 && !s.burnResult) void loadBurnPlan();
   setStatus(`ISP repair: ${STEP_TITLES[s.step]}`);
   render();
 }
@@ -326,6 +353,9 @@ async function testConnection(): Promise<void> {
       if (e.event === "line") s.log.push(e.text);
       else {
         s.result = { text: e.result.diagnosis.title, severity: e.result.diagnosis.severity, diagnosis: e.result.diagnosis };
+        s.signature = e.result.signature ?? "";
+        s.burnResult = null;
+        s.burnPlan = [];
         setStatus(`Test finished: ${e.result.diagnosis.title}`);
       }
     });
@@ -334,6 +364,151 @@ async function testConnection(): Promise<void> {
     setStatus(s.message);
   } finally {
     s.busy = false;
+    render();
+  }
+}
+
+async function loadBurnPlan(): Promise<void> {
+  try {
+    s.burnPlan = await getBurnPlan(s.targetId, s.signature);
+    s.message = "";
+  } catch (err) {
+    s.burnPlan = [];
+    s.message = String(err);
+  }
+  render();
+}
+
+function stepBurn(): Node[] {
+  const t = target();
+  const out: Node[] = [
+    h("h2", {}, `Burn the bootloader to the ${t.name}`),
+    h("p", { cls: "hint" }, "This is what will be done to the chip:"),
+  ];
+  const ul = h("ul", { cls: "plan" });
+  for (const l of s.burnPlan) ul.append(h("li", {}, l));
+  out.push(ul);
+  if (s.message) out.push(h("p", { cls: "msg" }, s.message));
+  if (s.burnResult) {
+    out.push(resultCard(s.burnResult));
+    if (s.burnResult.success) return out;
+  }
+  if (s.busy) {
+    out.push(h("div", { cls: "busy" }, h("span", { cls: "spinner" }), h("span", {}, s.stage || "Working...")));
+    out.push(h("p", { cls: "hint" }, "Do not unplug anything and do not close the program until this finishes."));
+    return out;
+  }
+  if (s.burnPlan.length === 0) return out;
+
+  const backup = h("input", { type: "checkbox", checked: s.backup });
+  backup.addEventListener("change", () => {
+    s.backup = backup.checked;
+  });
+  const backupLabel = h("label", { cls: "choice" }, backup, h("span", {}, "Save a backup of the chip's current contents first (recommended)"));
+  backupLabel.dataset.status = "The old contents are saved in the app's backups folder before anything is erased.";
+  out.push(backupLabel);
+
+  if (!s.confirmBurn) {
+    const b = h("button", { type: "button", cls: "primary", textContent: s.burnResult ? "Try the burn again" : "Burn bootloader" });
+    b.dataset.status = "Erase the chip and write the bootloader.";
+    b.addEventListener("click", () => {
+      s.confirmBurn = true;
+      render();
+    });
+    out.push(h("div", { cls: "toolbar" }, b));
+  } else {
+    const yes = h("button", { type: "button", cls: "primary", textContent: "Yes, erase and burn" });
+    yes.addEventListener("click", () => void burn());
+    const no = h("button", { type: "button", textContent: "Cancel" });
+    no.addEventListener("click", () => {
+      s.confirmBurn = false;
+      render();
+    });
+    out.push(
+      h("div", { cls: "card sev-warning" },
+        h("p", {}, "This erases the target chip and replaces its program. The chip is repaired by this step, so its old contents are usually not needed."),
+        h("div", { cls: "toolbar" }, yes, no)),
+    );
+  }
+  return out;
+}
+
+async function burn(): Promise<void> {
+  s.busy = true;
+  s.confirmBurn = false;
+  s.message = "";
+  s.burnResult = null;
+  s.stage = "";
+  setStatus("Burning the bootloader...");
+  render();
+  try {
+    await runBurn(s.targetId, s.port, s.signature, s.backup, (e) => {
+      if (e.event === "stage") {
+        s.stage = e.text;
+        setStatus(e.text);
+        render();
+      } else if (e.event === "done") {
+        s.burnResult = e.result;
+        setStatus(e.result.title);
+      }
+    });
+  } catch (err) {
+    s.message = String(err);
+    setStatus(s.message);
+  } finally {
+    s.busy = false;
+    render();
+  }
+}
+
+function stepFinish(): Node[] {
+  const sel = h("select", { id: "fin-port" });
+  sel.dataset.status = "Choose the port of the repaired board.";
+  sel.replaceChildren(new Option("Automatic", ""));
+  for (const p of ports) sel.append(new Option(`${p.port} - ${p.boardGuess ?? p.name}`, p.port));
+  const refresh = h("button", { type: "button", textContent: "Refresh" });
+  refresh.addEventListener("click", () => void loadPorts().then(render));
+  const check = h("button", { type: "button", cls: "primary", textContent: "Check repaired board", disabled: s.busy });
+  check.dataset.status = "Check that the repaired board shows up and its bootloader answers.";
+  check.addEventListener("click", () => void checkRepaired(sel.value));
+  const out: Node[] = [
+    h("h2", {}, "Check the repaired board"),
+    h("p", { cls: "hint" }, "Remove the programming wires, then connect the repaired board to the computer with its own USB cable."),
+    h("div", { cls: "toolbar" }, h("label", { htmlFor: "fin-port" }, "Port"), sel, refresh, check),
+  ];
+  if (s.busy) out.push(h("div", { cls: "busy" }, h("span", { cls: "spinner" }), h("span", {}, s.stage || "Working...")));
+  const r = s.finish;
+  if (r) {
+    out.push(diagCard(r.diagnosis));
+    const p = r.probe;
+    if (r.diagnosis.next === "uploadTest" && r.port && p?.signature && p.programmer && p.baud && ["1E950F", "1E9307"].includes(p.signature)) {
+      out.push(blinkPanel({ port: r.port.port, signature: p.signature, programmer: p.programmer, baud: p.baud }));
+    }
+  }
+  return out;
+}
+
+async function checkRepaired(port: string): Promise<void> {
+  s.busy = true;
+  s.finish = null;
+  s.stage = "";
+  render();
+  try {
+    await runDiagnosis(port || null, (e) => {
+      if (e.event === "stage") {
+        s.stage = e.text;
+        setStatus(e.text);
+        render();
+      } else if (e.event === "done") {
+        s.finish = e.report;
+        setStatus(e.report.diagnosis.title);
+      }
+    });
+  } catch (err) {
+    setStatus(String(err));
+  } finally {
+    s.busy = false;
+    await loadPorts();
     render();
   }
 }

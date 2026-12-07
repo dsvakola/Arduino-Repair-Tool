@@ -1,0 +1,100 @@
+import { runBlink, type RepairResult } from "../api";
+import { setStatus } from "./statusbar";
+
+export interface BlinkTarget {
+  port: string;
+  signature: string;
+  programmer: string;
+  baud: number;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+export function resultCard(r: RepairResult): HTMLElement {
+  const card = el("section", `card sev-${r.success ? "ok" : "error"}`);
+  card.append(el("h2", undefined, r.title), el("p", "cause", r.message));
+  if (r.steps.length) {
+    const ol = el("ol");
+    for (const s of r.steps) ol.append(el("li", undefined, s));
+    card.append(ol);
+  }
+  if (r.backupPath) card.append(el("p", "meta", `Backup of the previous contents saved to: ${r.backupPath}`));
+  return card;
+}
+
+/** Panel with an "Upload Blink test" button, a confirmation and the result. */
+export function blinkPanel(t: BlinkTarget): HTMLElement {
+  const box = el("div", "blink-panel");
+  const area = el("div");
+  box.append(area);
+
+  const showStart = () => {
+    const b = el("button", "primary", "Upload Blink test");
+    b.type = "button";
+    b.dataset.status = "Make the LED on pin 13 blink to prove the board runs a program.";
+    b.addEventListener("click", showConfirm);
+    area.replaceChildren(b);
+  };
+
+  const showConfirm = () => {
+    const card = el("div", "card sev-warning");
+    card.append(
+      el("p", undefined, `This replaces the program on the board at ${t.port}. A backup of the current contents is saved first.`),
+    );
+    const bar = el("div", "toolbar");
+    const yes = el("button", "primary", "Yes, upload Blink");
+    yes.type = "button";
+    yes.addEventListener("click", () => void run());
+    const no = el("button", undefined, "Cancel");
+    no.type = "button";
+    no.addEventListener("click", showStart);
+    bar.append(yes, no);
+    card.append(bar);
+    area.replaceChildren(card);
+  };
+
+  const run = async () => {
+    const busy = el("div", "busy");
+    const text = el("span", undefined, "Working...");
+    busy.append(el("span", "spinner"), text);
+    area.replaceChildren(busy);
+    let result: RepairResult | null = null;
+    try {
+      await runBlink(t.port, t.signature, t.programmer, t.baud, true, (e) => {
+        if (e.event === "stage") {
+          text.textContent = e.text;
+          setStatus(e.text);
+        } else if (e.event === "done") {
+          result = e.result;
+        }
+      });
+    } catch (err) {
+      setStatus(String(err));
+      area.replaceChildren(el("p", "msg", String(err)));
+      return;
+    }
+    if (result) {
+      const r: RepairResult = result;
+      setStatus(r.title);
+      area.replaceChildren(resultCard(r));
+      if (!r.success) {
+        const retry = el("button", undefined, "Try again");
+        retry.type = "button";
+        retry.addEventListener("click", showStart);
+        area.append(retry);
+      }
+    }
+  };
+
+  showStart();
+  return box;
+}

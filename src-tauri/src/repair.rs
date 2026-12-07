@@ -1,0 +1,573 @@
+//! Repair actions: burn a bootloader through the ISP programmer, upload the Blink test.
+
+use crate::avrdude::{self, AvrdudeEvent, JobSpec, Operation, Outcome};
+use crate::diagnosis::{Tools, chip_name};
+use crate::error::AppError;
+use crate::isp::{ISP_BAUD, ISP_PROGRAMMER};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+pub const SIG_328P: &str = "1E950F";
+pub const SIG_ATMEGA8: &str = "1E9307";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum RepairEvent {
+    Stage { text: String },
+    Line { text: String },
+    Done { result: RepairResult },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairResult {
+    pub success: bool,
+    pub outcome: Outcome,
+    pub title: String,
+    pub message: String,
+    pub steps: Vec<String>,
+    pub backup_path: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BurnPlan {
+    pub part: &'static str,
+    pub chip: &'static str,
+    pub ops: Vec<Operation>,
+    pub note: Option<&'static str>,
+}
+
+fn fuse(name: &str, value: u8) -> Operation {
+    Operation::WriteFuse {
+        name: name.into(),
+        value,
+    }
+}
+
+/// Chooses fuses and bootloader for the chip found on the target board.
+pub fn burn_plan(target_id: &str, signature: &str) -> Result<BurnPlan, AppError> {
+    let sig = signature.to_ascii_uppercase();
+    match (target_id, sig.as_str()) {
+        ("uno-r3" | "uno-smd" | "nano", SIG_328P) => Ok(BurnPlan {
+            part: "m328p",
+            chip: "ATmega328P",
+            // Same values as the Arduino Uno entry of the Arduino AVR core.
+            ops: vec![
+                Operation::Erase,
+                fuse("lock", 0x3F),
+                fuse("efuse", 0xFD),
+                fuse("hfuse", 0xDE),
+                fuse("lfuse", 0xFF),
+                Operation::WriteFlash {
+                    file: "optiboot_atmega328.hex".into(),
+                },
+                fuse("lock", 0x0F),
+            ],
+            note: None,
+        }),
+        ("uno-r3", SIG_ATMEGA8) => Ok(BurnPlan {
+            part: "m8",
+            chip: "ATmega8",
+            ops: vec![
+                Operation::Erase,
+                fuse("hfuse", 0xCC),
+                fuse("lfuse", 0xFF),
+                Operation::WriteFlash {
+                    file: "optiboot_flash_atmega8_UART0_115200_16000000L_B5.hex".into(),
+                },
+            ],
+            note: Some(
+                "ATmega8 fallback: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11. Select \"Arduino Uno\" in the IDE only for small sketches.",
+            ),
+        }),
+        ("mega", _) => Err(AppError::new(
+            "Burning the Mega bootloader is not available in this version.",
+        )),
+        (_, s) => Err(AppError::new(format!(
+            "This tool cannot burn a bootloader for the chip with signature {s} on the selected board."
+        ))),
+    }
+}
+
+/// Plain-language preview of what a burn will change.
+pub fn describe_plan(target_id: &str, signature: &str) -> Result<Vec<String>, AppError> {
+    let plan = burn_plan(target_id, signature)?;
+    let mut lines = vec![format!("Chip: {}", plan.chip)];
+    for op in &plan.ops {
+        lines.push(match op {
+            Operation::Erase => "Erase the chip (its current program is removed)".into(),
+            Operation::WriteFuse { name, value } if name == "lock" => {
+                format!("Set the lock bits to 0x{value:02X}")
+            }
+            Operation::WriteFuse { name, value } => format!("Write the {name} to 0x{value:02X}"),
+            Operation::WriteFlash { file } => format!("Write the bootloader {file}"),
+        });
+    }
+    if let Some(n) = plan.note {
+        lines.push(n.into());
+    }
+    Ok(lines)
+}
+
+/// Blink for the chip (hex file, avrdude part) when uploading through its bootloader.
+pub fn blink_for(signature: &str) -> Result<(&'static str, &'static str), AppError> {
+    match signature.to_ascii_uppercase().as_str() {
+        SIG_328P => Ok(("blink_uno.hex", "m328p")),
+        SIG_ATMEGA8 => Ok(("blink_atmega8.hex", "m8")),
+        _ => Err(AppError::new(
+            "The Blink test is available for ATmega328P and ATmega8 boards only.",
+        )),
+    }
+}
+
+fn result(
+    success: bool,
+    outcome: Outcome,
+    title: &str,
+    message: &str,
+    steps: &[&str],
+    backup: Option<&Path>,
+) -> RepairResult {
+    RepairResult {
+        success,
+        outcome,
+        title: title.into(),
+        message: message.into(),
+        steps: steps.iter().map(|s| s.to_string()).collect(),
+        backup_path: backup.map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+/// Runs one avrdude job and returns its outcome and signature.
+fn step(
+    tools: &Tools,
+    job: &JobSpec,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<(Outcome, Option<String>), AppError> {
+    let ev = avrdude::run_job(
+        tools.exe,
+        tools.conf,
+        tools.firmware,
+        job,
+        None,
+        cancel,
+        |l| emit(RepairEvent::Line { text: l.into() }),
+    )?;
+    match ev {
+        AvrdudeEvent::Done {
+            outcome, signature, ..
+        } => Ok((outcome, signature)),
+        _ => Err(AppError::new("The programmer ended without a result.")),
+    }
+}
+
+fn stage(emit: &mut dyn FnMut(RepairEvent), text: &str) {
+    emit(RepairEvent::Stage { text: text.into() });
+}
+
+fn backup_file(dir: &Path, signature: &str) -> PathBuf {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    dir.join(format!("backup_{signature}_{secs}.hex"))
+}
+
+/// Saves the current flash contents. Failure is not fatal: a dead chip has nothing to save.
+fn backup(
+    tools: &Tools,
+    base: &JobSpec,
+    dir: &Path,
+    signature: &str,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<Option<PathBuf>, AppError> {
+    std::fs::create_dir_all(dir)?;
+    let file = backup_file(dir, signature);
+    stage(emit, "Saving a backup of the current chip contents...");
+    let mut job = base.clone();
+    job.operations.clear();
+    job.extra_args = vec!["-U".into(), format!("flash:r:{}:i", file.to_string_lossy())];
+    let (outcome, _) = step(tools, &job, cancel, emit)?;
+    if outcome == Outcome::Ok && file.is_file() {
+        Ok(Some(file))
+    } else {
+        let _ = std::fs::remove_file(&file);
+        Ok(None)
+    }
+}
+
+pub struct BurnRequest<'a> {
+    pub target_id: &'a str,
+    pub port: &'a str,
+    pub expected_signature: &'a str,
+    pub backup_dir: Option<&'a Path>,
+}
+
+pub fn burn(
+    tools: &Tools,
+    req: &BurnRequest,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let plan = burn_plan(req.target_id, req.expected_signature)?;
+    let isp = |ops: Vec<Operation>, dry: bool| JobSpec {
+        programmer: ISP_PROGRAMMER.into(),
+        part: plan.part.into(),
+        port: Some(req.port.into()),
+        baud: Some(ISP_BAUD),
+        operations: ops,
+        dry_run: dry,
+        force: dry,
+        ..Default::default()
+    };
+
+    stage(emit, "Confirming the target chip...");
+    let (outcome, sig) = step(tools, &isp(vec![], true), cancel, emit)?;
+    if outcome == Outcome::Cancelled {
+        return Ok(result(
+            false,
+            outcome,
+            "Cancelled",
+            "Nothing was changed on the chip.",
+            &[],
+            None,
+        ));
+    }
+    if sig.as_deref().map(str::to_ascii_uppercase).as_deref()
+        != Some(&req.expected_signature.to_ascii_uppercase())
+    {
+        return Ok(result(
+            false,
+            outcome,
+            "Target chip not confirmed",
+            "The chip did not report the expected signature, so nothing was changed.",
+            &[
+                "Check the wiring and the power of the target board, then run the connection test again.",
+            ],
+            None,
+        ));
+    }
+
+    let mut saved = None;
+    if let Some(dir) = req.backup_dir {
+        saved = backup(
+            tools,
+            &isp(vec![], false),
+            dir,
+            req.expected_signature,
+            cancel,
+            emit,
+        )?;
+    }
+
+    stage(
+        emit,
+        &format!("Burning the bootloader to the {}...", plan.chip),
+    );
+    let (outcome, _) = step(tools, &isp(plan.ops.clone(), false), cancel, emit)?;
+    Ok(match outcome {
+        Outcome::Ok => {
+            let mut r = result(
+                true,
+                outcome,
+                "Bootloader burned and verified",
+                &format!(
+                    "The {} now has its bootloader and fuse settings.",
+                    plan.chip
+                ),
+                &[
+                    "Remove the programming wires.",
+                    "Connect the repaired board to the computer with its own USB cable.",
+                    "Continue to the next step to check the board and upload the Blink test.",
+                ],
+                saved.as_deref(),
+            );
+            if let Some(n) = plan.note {
+                r.steps.push(n.into());
+            }
+            r
+        }
+        Outcome::Cancelled => result(
+            false,
+            outcome,
+            "Cancelled",
+            "The burn was stopped part way. The chip may have no bootloader now; run the burn again.",
+            &[],
+            saved.as_deref(),
+        ),
+        _ => result(
+            false,
+            outcome,
+            "Burning failed",
+            "The programmer reported an error. The chip may be without a bootloader now.",
+            &[
+                "Check the wiring and power, then run the burn again.",
+                "If it fails again, the chip may be damaged.",
+            ],
+            saved.as_deref(),
+        ),
+    })
+}
+
+pub struct BlinkRequest<'a> {
+    pub port: &'a str,
+    pub signature: &'a str,
+    pub programmer: &'a str,
+    pub baud: u32,
+    pub backup_dir: Option<&'a Path>,
+}
+
+pub fn upload_blink(
+    tools: &Tools,
+    req: &BlinkRequest,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let (file, part) = blink_for(req.signature)?;
+    let job = |ops: Vec<Operation>, dry: bool| JobSpec {
+        programmer: req.programmer.into(),
+        part: part.into(),
+        port: Some(req.port.into()),
+        baud: Some(req.baud),
+        operations: ops,
+        no_erase: true,
+        dry_run: dry,
+        force: dry,
+        ..Default::default()
+    };
+    stage(emit, "Confirming the board...");
+    let (outcome, sig) = step(tools, &job(vec![], true), cancel, emit)?;
+    if outcome == Outcome::Cancelled {
+        return Ok(result(
+            false,
+            outcome,
+            "Cancelled",
+            "Nothing was changed on the board.",
+            &[],
+            None,
+        ));
+    }
+    if sig.as_deref().map(str::to_ascii_uppercase).as_deref()
+        != Some(&req.signature.to_ascii_uppercase())
+    {
+        return Ok(result(
+            false,
+            outcome,
+            "Board not confirmed",
+            "The board did not answer as expected, so nothing was changed.",
+            &["Run the board check again."],
+            None,
+        ));
+    }
+    let mut saved = None;
+    if let Some(dir) = req.backup_dir {
+        saved = backup(tools, &job(vec![], false), dir, req.signature, cancel, emit)?;
+    }
+    stage(emit, "Uploading the Blink test...");
+    let ops = vec![Operation::WriteFlash { file: file.into() }];
+    let (outcome, _) = step(tools, &job(ops, false), cancel, emit)?;
+    let chip = chip_name(req.signature).unwrap_or("the chip");
+    Ok(match outcome {
+        Outcome::Ok => result(
+            true,
+            outcome,
+            "Blink uploaded",
+            &format!(
+                "The {chip} accepted the program. The LED on pin 13 (marked L) should now blink once a second."
+            ),
+            &["If the LED does not blink, run the board check again."],
+            saved.as_deref(),
+        ),
+        Outcome::Cancelled => result(
+            false,
+            outcome,
+            "Cancelled",
+            "The upload was stopped.",
+            &[],
+            saved.as_deref(),
+        ),
+        _ => result(
+            false,
+            outcome,
+            "Upload failed",
+            "The board did not accept the program.",
+            &["Unplug and re-plug the board, close other programs using it, and try again."],
+            saved.as_deref(),
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fuse_values(plan: &BurnPlan) -> Vec<(String, u8)> {
+        plan.ops
+            .iter()
+            .filter_map(|o| match o {
+                Operation::WriteFuse { name, value } => Some((name.clone(), *value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn uno_plan_matches_arduino_core_values() {
+        let p = burn_plan("uno-r3", "1e950f").unwrap();
+        assert_eq!(p.part, "m328p");
+        assert_eq!(
+            fuse_values(&p),
+            vec![
+                ("lock".to_string(), 0x3F),
+                ("efuse".to_string(), 0xFD),
+                ("hfuse".to_string(), 0xDE),
+                ("lfuse".to_string(), 0xFF),
+                ("lock".to_string(), 0x0F),
+            ]
+        );
+        assert!(matches!(p.ops.first(), Some(Operation::Erase)));
+        assert!(matches!(p.ops.last(), Some(Operation::WriteFuse { name, .. }) if name == "lock"));
+    }
+
+    #[test]
+    fn atmega8_plan_matches_manual_repair() {
+        let p = burn_plan("uno-r3", SIG_ATMEGA8).unwrap();
+        assert_eq!(p.part, "m8");
+        assert_eq!(
+            fuse_values(&p),
+            vec![("hfuse".to_string(), 0xCC), ("lfuse".to_string(), 0xFF)]
+        );
+        assert!(p.note.is_some());
+    }
+
+    #[test]
+    fn unsupported_combinations_are_refused() {
+        assert!(burn_plan("mega", "1E9801").is_err());
+        assert!(burn_plan("nano", SIG_ATMEGA8).is_err());
+        assert!(burn_plan("uno-smd", SIG_ATMEGA8).is_err());
+        assert!(burn_plan("uno-r3", "000000").is_err());
+        assert!(burn_plan("uno-r3", "FFFFFF").is_err());
+    }
+
+    #[test]
+    fn every_plan_file_is_bundled() {
+        let fw = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/firmware");
+        for (t, s) in [("uno-r3", SIG_328P), ("uno-r3", SIG_ATMEGA8)] {
+            for o in burn_plan(t, s).unwrap().ops {
+                if let Operation::WriteFlash { file } = o {
+                    assert!(avrdude::firmware_path(&fw, &file).is_ok(), "{file}");
+                }
+            }
+        }
+        for s in [SIG_328P, SIG_ATMEGA8] {
+            let (f, _) = blink_for(s).unwrap();
+            assert!(avrdude::firmware_path(&fw, f).is_ok(), "{f}");
+        }
+    }
+
+    #[test]
+    fn burn_arguments_are_well_formed() {
+        let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let plan = burn_plan("uno-r3", SIG_328P).unwrap();
+        let job = JobSpec {
+            programmer: ISP_PROGRAMMER.into(),
+            part: plan.part.into(),
+            port: Some("COM4".into()),
+            baud: Some(ISP_BAUD),
+            operations: plan.ops,
+            ..Default::default()
+        };
+        let a = avrdude::build_args(&r.join("avrdude/avrdude.conf"), &r.join("firmware"), &job)
+            .unwrap();
+        assert!(a.contains(&"-e".to_string()));
+        assert!(a.contains(&"hfuse:w:0xDE:m".to_string()));
+        assert!(a.contains(&"lock:w:0x0F:m".to_string()));
+        assert!(a.contains(&"-b".to_string()) && a.contains(&"19200".to_string()));
+    }
+
+    #[test]
+    fn missing_port_never_reaches_the_chip() {
+        let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let (e, c, f) = (
+            r.join("avrdude/avrdude.exe"),
+            r.join("avrdude/avrdude.conf"),
+            r.join("firmware"),
+        );
+        let tools = Tools {
+            exe: &e,
+            conf: &c,
+            firmware: &f,
+        };
+        let cancel = AtomicBool::new(false);
+        let dir = std::env::temp_dir().join("art_test_backup_none");
+        let req = BurnRequest {
+            target_id: "uno-r3",
+            port: "COM250",
+            expected_signature: SIG_328P,
+            backup_dir: Some(&dir),
+        };
+        let res = burn(&tools, &req, &cancel, &mut |_| {}).unwrap();
+        assert!(!res.success);
+        assert_eq!(res.title, "Target chip not confirmed");
+        assert!(res.backup_path.is_none());
+        let blink = BlinkRequest {
+            port: "COM250",
+            signature: SIG_328P,
+            programmer: "arduino",
+            baud: 115200,
+            backup_dir: None,
+        };
+        assert!(
+            !upload_blink(&tools, &blink, &cancel, &mut |_| {})
+                .unwrap()
+                .success
+        );
+    }
+
+    #[test]
+    fn backup_names_are_unique_per_signature() {
+        let d = Path::new("x");
+        assert!(
+            backup_file(d, "1E950F")
+                .to_string_lossy()
+                .contains("backup_1E950F_")
+        );
+    }
+
+    #[test]
+    fn avrdude_accepts_absolute_windows_paths_in_u_option() {
+        // The -U value contains a drive-letter colon; avrdude must parse it and fail only at the port.
+        let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let (e, c, f) = (
+            r.join("avrdude/avrdude.exe"),
+            r.join("avrdude/avrdude.conf"),
+            r.join("firmware"),
+        );
+        let out = std::env::temp_dir().join("art_test_read.hex");
+        let job = JobSpec {
+            programmer: "arduino".into(),
+            part: "m328p".into(),
+            port: Some("COM250".into()),
+            baud: Some(115200),
+            extra_args: vec!["-U".into(), format!("flash:r:{}:i", out.to_string_lossy())],
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut text = String::new();
+        let ev = avrdude::run_job(&e, &c, &f, &job, None, &cancel, |l| text.push_str(l)).unwrap();
+        assert!(!text.to_lowercase().contains("invalid"), "{text}");
+        assert!(
+            matches!(
+                ev,
+                AvrdudeEvent::Done {
+                    outcome: Outcome::PortError,
+                    ..
+                }
+            ),
+            "{text}"
+        );
+    }
+}

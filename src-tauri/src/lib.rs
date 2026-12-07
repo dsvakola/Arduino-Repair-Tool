@@ -3,6 +3,7 @@ mod devices;
 mod diagnosis;
 mod error;
 mod isp;
+mod repair;
 
 use avrdude::{AvrdudeEvent, JobSpec};
 use error::AppError;
@@ -200,6 +201,103 @@ async fn run_isp_test(
     Ok(())
 }
 
+fn backup_dir(app: &AppHandle, wanted: bool) -> Result<Option<PathBuf>, AppError> {
+    if !wanted {
+        return Ok(None);
+    }
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::new(format!("Cannot find the app data folder: {e}")))?;
+    Ok(Some(base.join("backups")))
+}
+
+#[tauri::command]
+fn get_burn_plan(target_id: String, signature: String) -> Result<Vec<String>, AppError> {
+    repair::describe_plan(&target_id, &signature)
+}
+
+#[tauri::command]
+async fn run_burn(
+    app: AppHandle,
+    state: State<'_, JobState>,
+    target_id: String,
+    port: String,
+    signature: String,
+    backup: bool,
+    on_event: Channel<repair::RepairEvent>,
+) -> Result<(), AppError> {
+    let exe = resource(&app, "avrdude/avrdude.exe")?;
+    let conf = resource(&app, "avrdude/avrdude.conf")?;
+    let fw = resource(&app, "firmware")?;
+    let dir = backup_dir(&app, backup)?;
+    let _guard = begin(&state)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let tools = diagnosis::Tools {
+            exe: &exe,
+            conf: &conf,
+            firmware: &fw,
+        };
+        let req = repair::BurnRequest {
+            target_id: &target_id,
+            port: &port,
+            expected_signature: &signature,
+            backup_dir: dir.as_deref(),
+        };
+        repair::burn(&tools, &req, &cancel, &mut |e| {
+            let _ = ch.send(e);
+        })
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The burn stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(repair::RepairEvent::Done { result });
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn run_blink(
+    app: AppHandle,
+    state: State<'_, JobState>,
+    port: String,
+    signature: String,
+    programmer: String,
+    baud: u32,
+    backup: bool,
+    on_event: Channel<repair::RepairEvent>,
+) -> Result<(), AppError> {
+    let exe = resource(&app, "avrdude/avrdude.exe")?;
+    let conf = resource(&app, "avrdude/avrdude.conf")?;
+    let fw = resource(&app, "firmware")?;
+    let dir = backup_dir(&app, backup)?;
+    let _guard = begin(&state)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let tools = diagnosis::Tools {
+            exe: &exe,
+            conf: &conf,
+            firmware: &fw,
+        };
+        let req = repair::BlinkRequest {
+            port: &port,
+            signature: &signature,
+            programmer: &programmer,
+            baud,
+            backup_dir: dir.as_deref(),
+        };
+        repair::upload_blink(&tools, &req, &cancel, &mut |e| {
+            let _ = ch.send(e);
+        })
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The upload stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(repair::RepairEvent::Done { result });
+    Ok(())
+}
+
 #[tauri::command]
 async fn run_avrdude(
     app: AppHandle,
@@ -251,6 +349,9 @@ pub fn run() {
             run_diagnosis,
             list_isp_targets,
             run_isp_test,
+            get_burn_plan,
+            run_burn,
+            run_blink,
             run_avrdude,
             cancel_avrdude
         ])

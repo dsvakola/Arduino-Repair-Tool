@@ -7,6 +7,7 @@
 | firmware/optiboot_flash_atmega8_UART0_115200_16000000L_B5.hex | MiniCore 3.1.3 (MCUdude), https://github.com/MCUdude/MiniCore | LGPL-2.1 / Optiboot GPL |
 | firmware/arduinoisp_uno.hex | ArduinoISP example sketch compiled for Uno (Arduino AVR core 1.8.x) | LGPL-2.1 |
 | firmware/blink_uno.hex | Blink example sketch compiled for Uno (Arduino AVR core 1.8.x) | LGPL-2.1 |
+| firmware/blink_atmega8.hex | Blink example compiled with MiniCore 3.1.3 for ATmega8, 16 MHz external, no bootloader | LGPL-2.1 |
 
 SHA-256 of the files at the time of bundling:
 
@@ -17,4 +18,5 @@ e75250cffc416f0b6be6bb8491a0f075f45ec7c6673a56a60a15d63586f164ec  avrdude/avrdud
 8c9cf5a88e13f62223044417a26fe24c6d187f7aa56d4b3dc7f35dbb4a0f6656  firmware/optiboot_flash_atmega8_UART0_115200_16000000L_B5.hex
 cbba617412b45e4c81853d7e47526411b52345185ed2456772b80797d5ed7a8d  firmware/arduinoisp_uno.hex
 b0486f73bf131e0d2b2cc49db0591a8cf96aa885c3ea7405a7d58d61fe86c7d0  firmware/blink_uno.hex
+2b9330b90e3c75c7a2335c9614babb6b3f09375e069fdfa3b8a9d0eef181e406  firmware/blink_atmega8.hex
 ```

@@ -31,6 +31,8 @@ pub struct IspTarget {
     pub notes: Vec<String>,
     /// Chip replacement is only advised for a socketed (DIP) chip.
     pub chip_replaceable: bool,
+    /// Whether this version can burn a bootloader for this board.
+    pub burn_supported: bool,
 }
 
 fn w(signal: &str, programmer: &str, target: &str) -> Wire {
@@ -67,6 +69,7 @@ pub fn targets() -> Vec<IspTarget> {
                 "The 6-pin ICSP header next to the main chip can be used instead of D13, D12 and D11 (SCK, MISO and MOSI).".into(),
             ],
             chip_replaceable: true,
+            burn_supported: true,
         },
         IspTarget {
             id: "uno-smd".into(),
@@ -79,6 +82,7 @@ pub fn targets() -> Vec<IspTarget> {
                 "The SMD chip is not a simple swap, so chip replacement is not advised.".into(),
             ],
             chip_replaceable: false,
+            burn_supported: true,
         },
         IspTarget {
             id: "nano".into(),
@@ -91,6 +95,7 @@ pub fn targets() -> Vec<IspTarget> {
                 "The Nano's chip is soldered, so chip replacement is not advised.".into(),
             ],
             chip_replaceable: false,
+            burn_supported: true,
         },
         IspTarget {
             id: "mega".into(),
@@ -108,6 +113,7 @@ pub fn targets() -> Vec<IspTarget> {
                 "The 6-pin ICSP header near the USB socket carries the same signals.".into(),
             ],
             chip_replaceable: false,
+            burn_supported: false,
         },
     ]
 }
@@ -138,12 +144,22 @@ pub fn interpret(target: &IspTarget, outcome: &Outcome, signature: Option<&str>)
         if sig == "1E9307" {
             steps.push("This chip is an ATmega8, not an ATmega328P. The MiniCore ATmega8 bootloader will be used, with its limits: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11.".into());
         }
+        if !target.burn_supported {
+            steps = vec![
+                "The wiring is correct and the chip answers.".to_string(),
+                "Burning the bootloader for this board is not available in this version of the tool.".into(),
+            ];
+        }
         return Diagnosis {
             severity: Severity::Ok,
             title: "Target chip found".into(),
             cause: format!("The chip reports {chip} (signature {sig})."),
             steps,
-            next: NextAction::BurnBootloader,
+            next: if target.burn_supported {
+                NextAction::BurnBootloader
+            } else {
+                NextAction::None
+            },
         };
     }
     match outcome {
@@ -225,6 +241,7 @@ pub fn test_target(
         no_erase: false,
         dry_run: true,
         force: true,
+        extra_args: vec![],
     };
     let ev = avrdude::run_job(
         tools.exe,

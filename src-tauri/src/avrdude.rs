@@ -20,7 +20,7 @@ pub enum Operation {
     Erase,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobSpec {
     pub programmer: String,
@@ -38,6 +38,9 @@ pub struct JobSpec {
     /// Pass -F (carry on despite a signature mismatch), used when the chip type is not known yet.
     #[serde(default)]
     pub force: bool,
+    /// Extra arguments set by the backend only (never taken from the UI).
+    #[serde(skip)]
+    pub extra_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -156,6 +159,7 @@ pub fn build_args(
             Operation::Erase => a.push("-e".into()),
         }
     }
+    a.extend(job.extra_args.iter().cloned());
     Ok(a)
 }
 
@@ -411,6 +415,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             no_erase: false,
             dry_run: false,
             force: false,
+            extra_args: vec![],
         };
         let a = build_args(&r.join("avrdude/avrdude.conf"), &fw, &job).unwrap();
         assert!(a.contains(&"lfuse:w:0xFF:m".to_string()));
@@ -459,6 +464,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             no_erase: false,
             dry_run: true,
             force: false,
+            extra_args: vec![],
         };
         let cancel = AtomicBool::new(false);
         let mut lines = 0;
@@ -496,6 +502,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             no_erase: false,
             dry_run: true,
             force: false,
+            extra_args: vec![],
         };
         let cancel = AtomicBool::new(true);
         let ev = run_job(

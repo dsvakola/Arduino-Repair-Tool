@@ -80,7 +80,10 @@ export type NextAction =
   | "uploadTest"
   | "ispRepair"
   | "changeCable"
-  | "closeOtherPrograms";
+  | "closeOtherPrograms"
+  | "checkWiring"
+  | "replaceChip"
+  | "burnBootloader";
 
 export interface Diagnosis {
   severity: Severity;
@@ -122,6 +125,7 @@ export interface IspTarget {
   powerWire: Wire;
   notes: string[];
   chipReplaceable: boolean;
+  burnSupported: boolean;
 }
 
 export interface IspTestResult {
@@ -155,3 +159,45 @@ export const ispProgrammerJob = (port: string): JobSpec => ({
   operations: [{ kind: "writeFlash", file: "arduinoisp_uno.hex" }],
   noErase: true,
 });
+
+export interface RepairResult {
+  success: boolean;
+  outcome: Outcome;
+  title: string;
+  message: string;
+  steps: string[];
+  backupPath: string | null;
+}
+
+export type RepairEvent =
+  | { event: "stage"; text: string }
+  | { event: "line"; text: string }
+  | { event: "done"; result: RepairResult };
+
+export const getBurnPlan = (targetId: string, signature: string): Promise<string[]> =>
+  invoke<string[]>("get_burn_plan", { targetId, signature });
+
+export function runBurn(
+  targetId: string,
+  port: string,
+  signature: string,
+  backup: boolean,
+  onEvent: (e: RepairEvent) => void,
+): Promise<void> {
+  const channel = new Channel<RepairEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("run_burn", { targetId, port, signature, backup, onEvent: channel });
+}
+
+export function runBlink(
+  port: string,
+  signature: string,
+  programmer: string,
+  baud: number,
+  backup: boolean,
+  onEvent: (e: RepairEvent) => void,
+): Promise<void> {
+  const channel = new Channel<RepairEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("run_blink", { port, signature, programmer, baud, backup, onEvent: channel });
+}
