@@ -72,6 +72,7 @@ export interface ProbeResult {
   attempts: number;
   programmer: string | null;
   baud: number | null;
+  blinkSupported: boolean;
 }
 
 export type Severity = "ok" | "warning" | "error" | "info";
@@ -93,10 +94,16 @@ export interface Diagnosis {
   next: NextAction;
 }
 
+export interface R4Info {
+  variant: "minima" | "wifi";
+  bootloaderMode: boolean;
+}
+
 export interface DiagReport {
   usb: UsbState;
   port: PortInfo | null;
   probe: ProbeResult | null;
+  r4: R4Info | null;
   diagnosis: Diagnosis;
 }
 
@@ -200,4 +207,14 @@ export function runBlink(
   const channel = new Channel<RepairEvent>();
   channel.onmessage = onEvent;
   return invoke<void>("run_blink", { port, signature, programmer, baud, backup, onEvent: channel });
+}
+
+export function runBlinkR4(
+  variant: string,
+  port: string | null,
+  onEvent: (e: RepairEvent) => void,
+): Promise<void> {
+  const channel = new Channel<RepairEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("run_blink_r4", { variant, port, onEvent: channel });
 }

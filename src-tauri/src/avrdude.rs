@@ -94,7 +94,7 @@ pub fn firmware_path(firmware_dir: &Path, file: &str) -> Result<PathBuf, AppErro
     Ok(p)
 }
 
-fn valid_port(port: &str) -> bool {
+pub fn valid_port(port: &str) -> bool {
     let up = port.to_ascii_uppercase();
     up.strip_prefix("COM")
         .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))

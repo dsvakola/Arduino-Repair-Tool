@@ -76,6 +76,7 @@ struct DiagReport {
     usb: devices::UsbState,
     port: Option<devices::PortInfo>,
     probe: Option<diagnosis::ProbeResult>,
+    r4: Option<diagnosis::R4Info>,
     diagnosis: diagnosis::Diagnosis,
 }
 
@@ -123,8 +124,12 @@ async fn run_diagnosis(
                 .cloned(),
             _ => None,
         };
+        let r4 = chosen
+            .as_ref()
+            .and_then(|p| p.board_guess.as_deref())
+            .and_then(diagnosis::r4_info);
         let probe = match &chosen {
-            Some(p) if p.board_guess.as_deref() != Some("Arduino Uno R4") => {
+            Some(p) if r4.is_none() => {
                 let tools = diagnosis::Tools {
                     exe: &exe,
                     conf: &conf,
@@ -143,11 +148,15 @@ async fn run_diagnosis(
             }
             _ => None,
         };
-        let diagnosis = diagnosis::diagnose(&usb, chosen.as_ref(), probe.as_ref());
+        let diagnosis = match (&r4, &chosen) {
+            (Some(info), Some(p)) => diagnosis::diagnose_r4(&p.port, info),
+            _ => diagnosis::diagnose(&usb, chosen.as_ref(), probe.as_ref()),
+        };
         Ok(DiagReport {
             usb,
             port: chosen,
             probe,
+            r4,
             diagnosis,
         })
     })
@@ -299,6 +308,30 @@ async fn run_blink(
 }
 
 #[tauri::command]
+async fn run_blink_r4(
+    app: AppHandle,
+    state: State<'_, JobState>,
+    variant: String,
+    port: Option<String>,
+    on_event: Channel<repair::RepairEvent>,
+) -> Result<(), AppError> {
+    let fw = resource(&app, "firmware")?;
+    let r4 = resource(&app, "r4")?;
+    let _guard = begin(&state)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        repair::upload_blink_r4(&fw, &r4, &variant, port.as_deref(), &cancel, &mut |e| {
+            let _ = ch.send(e);
+        })
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The upload stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(repair::RepairEvent::Done { result });
+    Ok(())
+}
+
+#[tauri::command]
 async fn run_avrdude(
     app: AppHandle,
     state: State<'_, JobState>,
@@ -352,6 +385,7 @@ pub fn run() {
             get_burn_plan,
             run_burn,
             run_blink,
+            run_blink_r4,
             run_avrdude,
             cancel_avrdude
         ])

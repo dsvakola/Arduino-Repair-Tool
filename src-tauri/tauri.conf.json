@@ -30,7 +30,8 @@
       "resources/avrdude/avrdude.exe": "avrdude/avrdude.exe",
       "resources/avrdude/avrdude.conf": "avrdude/avrdude.conf",
       "resources/avrdude/COPYING.txt": "avrdude/COPYING.txt",
-      "resources/firmware/*": "firmware/"
+      "resources/firmware/*": "firmware/",
+      "resources/r4/*": "r4/"
     },
     "icon": [
       "icons/32x32.png",

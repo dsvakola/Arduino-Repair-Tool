@@ -6,7 +6,7 @@ import {
   type NextAction,
   type PortInfo,
 } from "../api";
-import { blinkPanel } from "./blink";
+import { blinkPanelFor } from "./blink";
 import { showMenu } from "./contextmenu";
 import { setStatus } from "./statusbar";
 
@@ -69,16 +69,8 @@ function renderReport(r: DiagReport): void {
     card.append(ol);
   }
   if (NEXT_TEXT[d.next]) card.append(text("p", NEXT_TEXT[d.next], "next"));
-  if (d.next === "uploadTest" && r.port && r.probe?.signature && ["1E950F", "1E9307"].includes(r.probe.signature) && r.probe.programmer && r.probe.baud) {
-    card.append(
-      blinkPanel({
-        port: r.port.port,
-        signature: r.probe.signature,
-        programmer: r.probe.programmer,
-        baud: r.probe.baud,
-      }),
-    );
-  }
+  const blink = blinkPanelFor(r);
+  if (blink) card.append(blink);
   if (r.probe?.signature) {
     card.append(
       text("p", `Chip signature ${r.probe.signature}${r.probe.chip ? ` (${r.probe.chip})` : ""}`, "meta"),

@@ -13,7 +13,7 @@ import {
   type RepairResult,
   type PortInfo,
 } from "../api";
-import { blinkPanel, resultCard } from "./blink";
+import { blinkPanelFor, resultCard } from "./blink";
 import { showMenu } from "./contextmenu";
 import { setStatus } from "./statusbar";
 import { buildWiringMap, wiresFor, wiringText } from "./wiringmap";
@@ -480,10 +480,8 @@ function stepFinish(): Node[] {
   const r = s.finish;
   if (r) {
     out.push(diagCard(r.diagnosis));
-    const p = r.probe;
-    if (r.diagnosis.next === "uploadTest" && r.port && p?.signature && p.programmer && p.baud && ["1E950F", "1E9307"].includes(p.signature)) {
-      out.push(blinkPanel({ port: r.port.port, signature: p.signature, programmer: p.programmer, baud: p.baud }));
-    }
+    const blink = blinkPanelFor(r);
+    if (blink) out.push(blink);
   }
   return out;
 }

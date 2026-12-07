@@ -113,7 +113,7 @@ pub fn targets() -> Vec<IspTarget> {
                 "The 6-pin ICSP header near the USB socket carries the same signals.".into(),
             ],
             chip_replaceable: false,
-            burn_supported: false,
+            burn_supported: true,
         },
     ]
 }

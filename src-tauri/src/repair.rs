@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 
 pub const SIG_328P: &str = "1E950F";
 pub const SIG_ATMEGA8: &str = "1E9307";
+pub const SIG_2560: &str = "1E9801";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
@@ -81,9 +82,23 @@ pub fn burn_plan(target_id: &str, signature: &str) -> Result<BurnPlan, AppError>
                 "ATmega8 fallback: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11. Select \"Arduino Uno\" in the IDE only for small sketches.",
             ),
         }),
-        ("mega", _) => Err(AppError::new(
-            "Burning the Mega bootloader is not available in this version.",
-        )),
+        ("mega", SIG_2560) => Ok(BurnPlan {
+            part: "m2560",
+            chip: "ATmega2560",
+            // Same values as the Arduino Mega 2560 entry of the Arduino AVR core.
+            ops: vec![
+                Operation::Erase,
+                fuse("lock", 0x3F),
+                fuse("efuse", 0xFD),
+                fuse("hfuse", 0xD8),
+                fuse("lfuse", 0xFF),
+                Operation::WriteFlash {
+                    file: "stk500boot_v2_mega2560.hex".into(),
+                },
+                fuse("lock", 0x0F),
+            ],
+            note: None,
+        }),
         (_, s) => Err(AppError::new(format!(
             "This tool cannot burn a bootloader for the chip with signature {s} on the selected board."
         ))),
@@ -115,8 +130,9 @@ pub fn blink_for(signature: &str) -> Result<(&'static str, &'static str), AppErr
     match signature.to_ascii_uppercase().as_str() {
         SIG_328P => Ok(("blink_uno.hex", "m328p")),
         SIG_ATMEGA8 => Ok(("blink_atmega8.hex", "m8")),
+        SIG_2560 => Ok(("blink_mega.hex", "m2560")),
         _ => Err(AppError::new(
-            "The Blink test is available for ATmega328P and ATmega8 boards only.",
+            "The Blink test is not available for this chip.",
         )),
     }
 }
@@ -400,6 +416,110 @@ pub fn upload_blink(
     })
 }
 
+/// Which flashing tool and arguments upload Blink to an Uno R4 in bootloader mode.
+pub fn r4_blink_command(
+    variant: &str,
+    port: Option<&str>,
+    firmware: &Path,
+    r4_dir: &Path,
+) -> Result<(PathBuf, Vec<String>), AppError> {
+    match variant {
+        "minima" => {
+            let file = avrdude::firmware_path(firmware, "blink_r4_minima.bin")?;
+            Ok((
+                r4_dir.join("dfu-util.exe"),
+                vec![
+                    "--device".into(),
+                    "0x2341:0x0069,:0x0369".into(),
+                    "-D".into(),
+                    file.to_string_lossy().into_owned(),
+                    "-a0".into(),
+                    "-Q".into(),
+                ],
+            ))
+        }
+        "wifi" => {
+            let port = port
+                .filter(|p| avrdude::valid_port(p))
+                .ok_or_else(|| AppError::new("Choose the serial port of the Uno R4 WiFi."))?;
+            let file = avrdude::firmware_path(firmware, "blink_r4_wifi.bin")?;
+            Ok((
+                r4_dir.join("bossac.exe"),
+                vec![
+                    format!("--port={port}"),
+                    "-U".into(),
+                    "-e".into(),
+                    "-w".into(),
+                    file.to_string_lossy().into_owned(),
+                    "-R".into(),
+                ],
+            ))
+        }
+        _ => Err(AppError::new("Unknown Uno R4 type.")),
+    }
+}
+
+pub fn upload_blink_r4(
+    firmware: &Path,
+    r4_dir: &Path,
+    variant: &str,
+    port: Option<&str>,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let (exe, args) = r4_blink_command(variant, port, firmware, r4_dir)?;
+    stage(emit, "Uploading the Blink test to the Uno R4...");
+    let (out, ok) = avrdude::run(&exe, &args, cancel, |l| {
+        emit(RepairEvent::Line { text: l.into() })
+    })?;
+    Ok(match ok {
+        None => result(
+            false,
+            Outcome::Cancelled,
+            "Cancelled",
+            "The upload was stopped.",
+            &[],
+            None,
+        ),
+        Some(true) => result(
+            true,
+            Outcome::Ok,
+            "Blink uploaded",
+            "The Uno R4 accepted the program. The LED marked L should now blink once a second.",
+            &["Press reset once if the board does not start the program by itself."],
+            None,
+        ),
+        Some(false) => {
+            let lo = out.to_ascii_lowercase();
+            if lo.contains("no dfu capable") {
+                result(
+                    false,
+                    Outcome::NoResponse,
+                    "Bootloader not found",
+                    "No Uno R4 in bootloader mode was found.",
+                    &[
+                        "Press the reset button twice quickly. The L LED should pulse.",
+                        "If Windows does not recognise the board in this mode, install the Arduino USB drivers.",
+                    ],
+                    None,
+                )
+            } else {
+                result(
+                    false,
+                    Outcome::Failed,
+                    "Upload failed",
+                    "The upload tool reported an error.",
+                    &[
+                        "Press reset twice quickly so the board is in bootloader mode, then try again.",
+                        "Close other programs using the board.",
+                    ],
+                    None,
+                )
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +553,22 @@ mod tests {
     }
 
     #[test]
+    fn mega_plan_matches_arduino_core_values() {
+        let p = burn_plan("mega", SIG_2560).unwrap();
+        assert_eq!(p.part, "m2560");
+        assert_eq!(
+            fuse_values(&p),
+            vec![
+                ("lock".to_string(), 0x3F),
+                ("efuse".to_string(), 0xFD),
+                ("hfuse".to_string(), 0xD8),
+                ("lfuse".to_string(), 0xFF),
+                ("lock".to_string(), 0x0F),
+            ]
+        );
+    }
+
+    #[test]
     fn atmega8_plan_matches_manual_repair() {
         let p = burn_plan("uno-r3", SIG_ATMEGA8).unwrap();
         assert_eq!(p.part, "m8");
@@ -445,7 +581,8 @@ mod tests {
 
     #[test]
     fn unsupported_combinations_are_refused() {
-        assert!(burn_plan("mega", "1E9801").is_err());
+        assert!(burn_plan("mega", SIG_328P).is_err());
+        assert!(burn_plan("uno-r3", SIG_2560).is_err());
         assert!(burn_plan("nano", SIG_ATMEGA8).is_err());
         assert!(burn_plan("uno-smd", SIG_ATMEGA8).is_err());
         assert!(burn_plan("uno-r3", "000000").is_err());
@@ -455,14 +592,18 @@ mod tests {
     #[test]
     fn every_plan_file_is_bundled() {
         let fw = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/firmware");
-        for (t, s) in [("uno-r3", SIG_328P), ("uno-r3", SIG_ATMEGA8)] {
+        for (t, s) in [
+            ("uno-r3", SIG_328P),
+            ("uno-r3", SIG_ATMEGA8),
+            ("mega", SIG_2560),
+        ] {
             for o in burn_plan(t, s).unwrap().ops {
                 if let Operation::WriteFlash { file } = o {
                     assert!(avrdude::firmware_path(&fw, &file).is_ok(), "{file}");
                 }
             }
         }
-        for s in [SIG_328P, SIG_ATMEGA8] {
+        for s in [SIG_328P, SIG_ATMEGA8, SIG_2560] {
             let (f, _) = blink_for(s).unwrap();
             assert!(avrdude::firmware_path(&fw, f).is_ok(), "{f}");
         }
@@ -525,6 +666,45 @@ mod tests {
                 .unwrap()
                 .success
         );
+    }
+
+    #[test]
+    fn r4_commands_follow_the_arduino_platform() {
+        let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let (fw, dir) = (r.join("firmware"), r.join("r4"));
+        let (exe, a) = r4_blink_command("minima", None, &fw, &dir).unwrap();
+        assert!(exe.ends_with("dfu-util.exe"));
+        assert!(a.contains(&"0x2341:0x0069,:0x0369".to_string()) && a.contains(&"-a0".to_string()));
+        assert!(r4_blink_command("wifi", None, &fw, &dir).is_err());
+        assert!(r4_blink_command("wifi", Some("COM3 -x"), &fw, &dir).is_err());
+        let (exe, a) = r4_blink_command("wifi", Some("COM7"), &fw, &dir).unwrap();
+        assert!(exe.ends_with("bossac.exe"));
+        assert_eq!(a[0], "--port=COM7");
+        assert!(r4_blink_command("other", None, &fw, &dir).is_err());
+    }
+
+    #[test]
+    fn bundled_r4_tools_start() {
+        // Version queries only: this test must never flash a connected board.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/r4");
+        let cancel = AtomicBool::new(false);
+        let (out, ok) = avrdude::run(
+            &dir.join("dfu-util.exe"),
+            &["--version".to_string()],
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(ok, Some(true));
+        assert!(out.contains("dfu-util"));
+        let (out, _) = avrdude::run(
+            &dir.join("bossac.exe"),
+            &["--help".to_string()],
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert!(out.contains("bossac") || out.contains("BOSSA"));
     }
 
     #[test]

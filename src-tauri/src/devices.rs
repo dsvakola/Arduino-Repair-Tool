@@ -61,7 +61,10 @@ pub fn board_guess(vid: Option<u16>, pid: Option<u16>) -> Option<&'static str> {
         (0x2341, 0x0042) | (0x2341, 0x0010) | (0x2A03, 0x0042) | (0x2341, 0x0044) => {
             Some("Arduino Mega")
         }
-        (0x2341, 0x0069) | (0x2341, 0x0369) => Some("Arduino Uno R4"),
+        (0x2341, 0x0069) => Some("Arduino Uno R4 Minima"),
+        (0x2341, 0x0369) => Some("Arduino Uno R4 Minima (bootloader mode)"),
+        (0x2341, 0x1002) => Some("Arduino Uno R4 WiFi"),
+        (0x2341, 0x006D) => Some("Arduino Uno R4 WiFi (bootloader mode)"),
         (0x1A86, 0x7523) | (0x1A86, 0x7522) => Some("CH340 board (clone Uno or Nano)"),
         (0x0403, 0x6001) => Some("FTDI board (Nano or similar)"),
         (0x10C4, 0xEA60) => Some("CP210x board"),
@@ -201,6 +204,18 @@ mod tests {
             is_port: true,
             problem: 0,
         }
+    }
+
+    #[test]
+    fn r4_variants_are_recognised() {
+        assert_eq!(
+            board_guess(Some(0x2341), Some(0x0369)),
+            Some("Arduino Uno R4 Minima (bootloader mode)")
+        );
+        assert_eq!(
+            board_guess(Some(0x2341), Some(0x1002)),
+            Some("Arduino Uno R4 WiFi")
+        );
     }
 
     #[test]

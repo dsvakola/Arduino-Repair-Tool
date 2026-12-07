@@ -26,6 +26,8 @@ pub struct ProbeResult {
     /// Programmer settings that worked, for later steps.
     pub programmer: Option<String>,
     pub baud: Option<u32>,
+    /// Whether the Blink test can be uploaded to this chip.
+    pub blink_supported: bool,
 }
 
 pub fn chip_name(sig: &str) -> Option<&'static str> {
@@ -133,6 +135,7 @@ pub fn probe(
                 attempts,
                 programmer: None,
                 baud: None,
+                blink_supported: false,
             });
         }
         let alive = signature
@@ -140,6 +143,7 @@ pub fn probe(
             .is_some_and(|s| s != "000000" && s != "FFFFFF");
         if alive {
             let sig = signature.unwrap_or_default();
+            let blink = crate::repair::blink_for(&sig).is_ok();
             return Ok(ProbeResult {
                 responded: true,
                 chip: chip_name(&sig).map(str::to_string),
@@ -148,6 +152,7 @@ pub fn probe(
                 attempts,
                 programmer: Some(a.programmer.into()),
                 baud: Some(a.baud),
+                blink_supported: blink,
             });
         }
         if rank(&outcome) > rank(&worst) {
@@ -165,6 +170,7 @@ pub fn probe(
         attempts,
         programmer: None,
         baud: None,
+        blink_supported: false,
     })
 }
 
@@ -299,6 +305,57 @@ pub fn diagnose(usb: &UsbState, port: Option<&PortInfo>, probe: Option<&ProbeRes
     }
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct R4Info {
+    /// "minima" or "wifi".
+    pub variant: String,
+    pub bootloader_mode: bool,
+}
+
+pub fn r4_info(board_guess: &str) -> Option<R4Info> {
+    if !board_guess.contains("Uno R4") {
+        return None;
+    }
+    Some(R4Info {
+        variant: if board_guess.contains("WiFi") {
+            "wifi"
+        } else {
+            "minima"
+        }
+        .into(),
+        bootloader_mode: board_guess.contains("bootloader mode"),
+    })
+}
+
+/// The Uno R4 has no AVR chip, so it is judged by what Windows sees.
+pub fn diagnose_r4(port: &str, info: &R4Info) -> Diagnosis {
+    if info.bootloader_mode {
+        return d(
+            Severity::Ok,
+            "Uno R4 is in bootloader mode",
+            &format!(
+                "{port} is present and the built-in bootloader answers. The USB side and the bootloader work; the board is waiting for a program."
+            ),
+            &["Upload the Blink test to restore a working program."],
+            NextAction::UploadTest,
+        );
+    }
+    d(
+        Severity::Info,
+        "Uno R4 detected",
+        &format!(
+            "{port} is present and the board is running a program. The Uno R4 has no AVR chip, so the bootloader check used for other boards does not apply."
+        ),
+        &[
+            "If uploads fail or the program misbehaves, press the reset button twice quickly. The L LED pulses and the board enters bootloader mode.",
+            "Then run the check again and upload the Blink test.",
+            "If the board never shows up, or never enters bootloader mode, its USB side or main chip is damaged. The Uno R4 cannot be repaired with the ISP method.",
+        ],
+        NextAction::None,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +379,7 @@ mod tests {
             attempts: 1,
             programmer: None,
             baud: None,
+            blink_supported: responded,
         }
     }
 
@@ -387,6 +445,17 @@ mod tests {
         assert_eq!(plan(Some("Arduino Mega"))[0].part, "m2560");
         assert_eq!(plan(Some("Arduino Uno R3"))[0].baud, 115200);
         assert_eq!(plan(Some("FTDI board (Nano or similar)"))[0].baud, 57600);
+    }
+
+    #[test]
+    fn r4_detection_and_advice() {
+        assert_eq!(r4_info("Arduino Uno R3"), None);
+        let i = r4_info("Arduino Uno R4 WiFi (bootloader mode)").unwrap();
+        assert_eq!((i.variant.as_str(), i.bootloader_mode), ("wifi", true));
+        let m = r4_info("Arduino Uno R4 Minima").unwrap();
+        assert_eq!((m.variant.as_str(), m.bootloader_mode), ("minima", false));
+        assert_eq!(diagnose_r4("COM4", &i).next, NextAction::UploadTest);
+        assert_eq!(diagnose_r4("COM4", &m).next, NextAction::None);
     }
 
     #[test]
