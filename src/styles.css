@@ -1,0 +1,10 @@
+:root { font-family: "Segoe UI", sans-serif; font-size: 15px; color: #1d2733; background: #f4f6f8; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; }
+#content { flex: 1; overflow: auto; padding: 24px; }
+#statusbar { display: flex; justify-content: space-between; padding: 4px 12px; font-size: 12px; background: #e3e8ee; border-top: 1px solid #c9d1da; }
+@media (prefers-color-scheme: dark) {
+  :root { color: #e6ebf0; background: #1b2128; }
+  #statusbar { background: #252d36; border-color: #36404b; }
+}
