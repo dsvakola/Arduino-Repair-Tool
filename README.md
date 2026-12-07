@@ -1,0 +1,51 @@
+# Arduino Repair Tool
+
+A Windows utility from Vidyasagar Academy that diagnoses faulty Arduino boards and repairs them. A healthy Arduino Uno R3 is used as an ISP programmer to burn the bootloader of a faulty board, and a Blink test proves the board runs a program.
+
+Developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy.
+Website: https://vsa.edu.in/software/ , e-mail: softinquiry@vsa.edu.in
+
+## What it does
+
+- **Diagnose.** Reads what Windows sees and asks the board's bootloader. It tells a charge-only cable, a USB fault, a busy port, a missing bootloader and a healthy board apart, and gives step-by-step advice.
+- **ISP repair (guided).** Choose the faulty board, load the ISP programmer onto a healthy Uno R3, wire the boards with the on-screen wiring map, test the connection, then burn the bootloader. The chip contents can be backed up first, and nothing is erased without a preview and confirmation.
+- **Blink test.** Uploads Blink through the bootloader. The previous program is backed up first.
+
+## Supported boards
+
+| Board | Diagnose | Burn bootloader (ISP) | Blink |
+|---|---|---|---|
+| Arduino Uno R3 (ATmega328P, or ATmega8 fallback) | yes | yes | yes |
+| Arduino Uno (SMD chip) | yes | yes | yes |
+| Arduino Nano | yes | yes | yes |
+| Arduino Mega 2560 | yes | yes | yes |
+| Arduino Uno R4 Minima / WiFi | USB state | not applicable | in bootloader mode |
+
+Chip replacement is advised for the Uno R3 only (removable DIP chip).
+
+## Using it
+
+1. Run the installer or the portable EXE.
+2. Connect the board and press **Diagnose board**.
+3. If the main chip does not answer, open **ISP repair** and follow the steps.
+
+## Building
+
+Requirements: Windows, Rust (stable, MSVC), Node.js, pnpm.
+
+Double-click `build.bat`. It runs `pnpm install` and `pnpm tauri build`, then places these files in the `Release` folder:
+
+- `ArduinoRepairTool_<version>_Setup.exe` (installer)
+- `ArduinoRepairTool_<version>_Portable.exe`
+
+For development: `pnpm tauri dev`. Checks: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` (in `src-tauri`) and `pnpm exec tsc --noEmit`.
+
+The version is set in `src-tauri/tauri.conf.json`.
+
+## Third-party software
+
+The program bundles avrdude, dfu-util, bossac, the Optiboot, MiniCore and STK500v2 bootloaders and compiled Arduino example programs. See `NOTICE` and `src-tauri/resources/SOURCES.md` for licences, sources and checksums.
+
+## Privacy
+
+See `privacy-policy.md`. The program collects nothing and makes no network connections.

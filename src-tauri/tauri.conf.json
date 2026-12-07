@@ -25,20 +25,32 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
-    "resources": {
-      "resources/avrdude/avrdude.exe": "avrdude/avrdude.exe",
-      "resources/avrdude/avrdude.conf": "avrdude/avrdude.conf",
-      "resources/avrdude/COPYING.txt": "avrdude/COPYING.txt",
-      "resources/firmware/*": "firmware/",
-      "resources/r4/*": "r4/"
-    },
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Vidyasagar Academy",
+    "copyright": "Copyright (c) Vidyasagar Academy",
+    "category": "DeveloperTool",
+    "shortDescription": "Diagnoses and repairs Arduino boards",
+    "longDescription": "Arduino Repair Tool diagnoses faulty Arduino boards and repairs them: it burns bootloaders through a healthy board used as an ISP programmer and uploads a Blink test.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

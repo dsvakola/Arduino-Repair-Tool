@@ -1,0 +1,80 @@
+import logoUrl from "../assets/logo.png";
+import { appInfo, getNotice, openLink } from "../api";
+import { setStatus } from "./statusbar";
+
+const WEBSITE = "https://vsa.edu.in/software/";
+const EMAIL = "softinquiry@vsa.edu.in";
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function linkButton(label: string, url: string): HTMLButtonElement {
+  const b = el("button", "link", label);
+  b.type = "button";
+  b.dataset.status = `Open ${url}`;
+  b.addEventListener("click", () => void openLink(url).catch(() => setStatus("Could not open the link.")));
+  return b;
+}
+
+async function build(): Promise<HTMLDialogElement> {
+  const info = await appInfo().catch(() => ({ name: "Arduino Repair Tool", version: "" }));
+  const dlg = el("dialog", "about");
+  dlg.setAttribute("aria-labelledby", "about-title");
+
+  const logo = el("img", "about-logo");
+  logo.src = logoUrl;
+  logo.alt = "Vidyasagar Academy logo";
+  logo.width = 96;
+  logo.height = 96;
+
+  const title = el("h2", undefined, "Arduino Repair Tool");
+  title.id = "about-title";
+
+  const links = el("p", "about-links");
+  links.append(linkButton("vsa.edu.in/software", WEBSITE), linkButton(EMAIL, `mailto:${EMAIL}`));
+
+  const notice = el("details", "log");
+  notice.append(el("summary", undefined, "Third-party notices"));
+  const pre = el("pre");
+  notice.append(pre);
+  notice.addEventListener("toggle", () => {
+    if (notice.open && !pre.textContent) void getNotice().then((t) => (pre.textContent = t));
+  });
+
+  const close = el("button", "primary", "Close");
+  close.type = "button";
+  close.addEventListener("click", () => dlg.close());
+
+  dlg.append(
+    logo,
+    title,
+    el("p", "about-version", info.version ? `Version ${info.version}` : ""),
+    el("p", undefined, "Diagnoses faulty Arduino boards and repairs them: burns bootloaders through a healthy board used as an ISP programmer and uploads a Blink test."),
+    el("p", "about-dev", "Developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy"),
+    links,
+    notice,
+    close,
+  );
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg) dlg.close();
+  });
+  document.body.append(dlg);
+  return dlg;
+}
+
+export function initAbout(): void {
+  const btn = document.querySelector<HTMLButtonElement>("#about-btn");
+  let dlg: HTMLDialogElement | null = null;
+  btn?.addEventListener("click", async () => {
+    dlg ??= await build();
+    dlg.showModal();
+  });
+}

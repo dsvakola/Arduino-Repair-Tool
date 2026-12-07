@@ -1,6 +1,7 @@
 mod avrdude;
 mod devices;
 mod diagnosis;
+mod embedded;
 mod error;
 mod isp;
 mod repair;
@@ -43,23 +44,25 @@ async fn detect_usb_state() -> Result<devices::UsbState, AppError> {
         .map_err(|e| AppError::new(format!("Detection stopped unexpectedly: {e}")))?
 }
 
+/// Folder the bundled tools were unpacked into, or the reason that failed.
+struct RuntimeDir(Result<PathBuf, String>);
+
 fn resource(app: &AppHandle, rel: &str) -> Result<PathBuf, AppError> {
-    let base = app
-        .path()
-        .resource_dir()
-        .map_err(|e| AppError::new(format!("Cannot find app resources: {e}")))?;
-    let p = base.join(rel);
+    let dir = match &app.state::<RuntimeDir>().0 {
+        Ok(d) => d.clone(),
+        Err(e) => return Err(AppError::new(e.clone())),
+    };
+    let p = dir.join(rel);
     if p.exists() {
-        return Ok(p);
+        Ok(p)
+    } else {
+        Err(AppError::new(format!("Bundled file {rel} is missing.")))
     }
-    // Development builds keep resources next to the source.
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources")
-        .join(rel);
-    if dev.exists() {
-        return Ok(dev);
-    }
-    Err(AppError::new(format!("Bundled file {rel} is missing.")))
+}
+
+#[tauri::command]
+fn get_notice() -> &'static str {
+    include_str!("../../NOTICE")
 }
 
 #[derive(Serialize)]
@@ -375,9 +378,25 @@ fn cancel_avrdude(state: State<'_, JobState>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(JobState::default())
+        .setup(|app| {
+            let dir = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("Cannot find the app data folder: {e}"))
+                .map(|b| embedded::runtime_dir(&b, &app.package_info().version.to_string()))
+                .and_then(|d| {
+                    embedded::extract(&d)
+                        .map(|()| d)
+                        .map_err(|e| format!("Cannot prepare the programmer tools: {e}"))
+                });
+            app.manage(RuntimeDir(dir));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            get_notice,
             detect_usb_state,
             run_diagnosis,
             list_isp_targets,

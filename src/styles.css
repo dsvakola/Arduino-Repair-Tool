@@ -79,3 +79,14 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .plan { margin: 0 0 12px; padding-left: 22px; }
 .plan li { margin-bottom: 3px; }
 .blink-panel { margin-top: 12px; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.top h1 { margin: 0; }
+dialog.about { max-width: 560px; width: calc(100% - 48px); padding: 24px 28px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); }
+dialog.about::backdrop { background: rgba(0, 0, 0, 0.45); }
+.about-logo { display: block; margin: 0 auto 8px; }
+dialog.about h2 { text-align: center; margin: 0; }
+.about-version { text-align: center; color: var(--muted); margin: 2px 0 14px; }
+.about-dev { font-weight: 600; }
+.about-links { display: flex; flex-wrap: wrap; gap: 8px; }
+button.link { border: 0; background: transparent; color: var(--accent); text-decoration: underline; padding: 2px 4px; }
+dialog.about button.primary { margin-top: 14px; }

@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface AppInfo {
@@ -218,3 +219,8 @@ export function runBlinkR4(
   channel.onmessage = onEvent;
   return invoke<void>("run_blink_r4", { variant, port, onEvent: channel });
 }
+
+export const getNotice = (): Promise<string> => invoke<string>("get_notice");
+
+/** Opens the Vidyasagar Academy website or e-mail address (the only links the app may open). */
+export const openLink = (url: string): Promise<void> => openUrl(url);

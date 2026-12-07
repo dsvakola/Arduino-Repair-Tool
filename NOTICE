@@ -1,0 +1,55 @@
+Arduino Repair Tool
+Copyright (c) Vidyasagar Academy
+
+Developed by: Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
+Website: https://vsa.edu.in/software/
+Email: softinquiry@vsa.edu.in
+
+This program starts the third-party programs and uses the third-party firmware files
+listed below. They are separate works with their own licences. Each is included
+unmodified, and the source of each is available from the address given.
+
+------------------------------------------------------------------------------
+avrdude 8.3 (avrdude.exe, avrdude.conf)
+  Licence: GNU General Public License, version 2 or later (full text bundled as COPYING.txt)
+  Source:  https://github.com/avrdudes/avrdude/releases/tag/v8.3
+  The tool is started as a separate program; it is not linked into Arduino Repair Tool.
+
+dfu-util 0.11 (Arduino build, dfu-util.exe)
+  Licence: GNU General Public License, version 2 or later (full text bundled as COPYING-GPL-2.0.txt)
+  Source:  http://dfu-util.sourceforge.net/
+
+BOSSA 1.9.1 (Arduino build, bossac.exe)
+  Licence: BSD 3-Clause (full text bundled as BOSSA-LICENSE.txt)
+  Source:  https://github.com/shumatech/BOSSA
+
+Optiboot bootloader (optiboot_atmega328.hex)
+  Licence: GNU General Public License, version 2 or later
+  Source:  https://github.com/Optiboot/optiboot
+
+MiniCore ATmega8 bootloader (optiboot_flash_atmega8_UART0_115200_16000000L_B5.hex)
+  Licence: GNU General Public License, version 2 or later (Optiboot); MiniCore LGPL 2.1
+  Source:  https://github.com/MCUdude/MiniCore
+
+STK500v2 bootloader for the Mega 2560 (stk500boot_v2_mega2560.hex)
+  Licence: GNU General Public License, version 2 or later
+  Source:  https://github.com/arduino/ArduinoCore-avr (bootloaders/stk500v2)
+
+Arduino example programs compiled to firmware files
+  (ArduinoISP, Blink for Uno, Mega, ATmega8 and Uno R4)
+  Licence: GNU Lesser General Public License 2.1 or later (Arduino cores)
+  Source:  https://github.com/arduino/ArduinoCore-avr, https://github.com/arduino/ArduinoCore-renesas
+
+The exact file versions and checksums are listed in src-tauri/resources/SOURCES.md.
+
+------------------------------------------------------------------------------
+Libraries used to build the program
+
+Tauri (MIT or Apache-2.0), the Rust standard library and the crates it depends on
+(MIT, Apache-2.0 and similar licences), and the Windows API bindings of the
+`windows` crate (MIT or Apache-2.0). Their licence texts are available from their
+projects and in the source packages of each crate.
+
+------------------------------------------------------------------------------
+Arduino is a trademark of its owners. This program is an independent utility and
+is not affiliated with or endorsed by Arduino.

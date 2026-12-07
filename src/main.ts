@@ -1,4 +1,5 @@
 import { appInfo } from "./api";
+import { initAbout } from "./ui/about";
 import { initContextMenus } from "./ui/contextmenu";
 import { initDiagnose } from "./ui/diagnose";
 import { initWizard } from "./ui/wizard";
@@ -8,6 +9,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   initStatusBar();
   initContextMenus();
   initDiagnose();
+  initAbout();
   void initWizard();
   const tabs = [
     ["#tab-diagnose", "#view-diagnose"],
