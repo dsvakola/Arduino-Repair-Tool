@@ -1,5 +1,6 @@
 mod avrdude;
 mod devices;
+mod diagnosis;
 mod error;
 
 use avrdude::{AvrdudeEvent, JobSpec};
@@ -59,6 +60,103 @@ fn resource(app: &AppHandle, rel: &str) -> Result<PathBuf, AppError> {
     Err(AppError::new(format!("Bundled file {rel} is missing.")))
 }
 
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+enum DiagEvent {
+    Stage { text: String },
+    Line { text: String },
+    Done { report: Box<DiagReport> },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagReport {
+    usb: devices::UsbState,
+    port: Option<devices::PortInfo>,
+    probe: Option<diagnosis::ProbeResult>,
+    diagnosis: diagnosis::Diagnosis,
+}
+
+/// Releases the "busy" flag even if the job fails or panics.
+struct RunGuard(Arc<AtomicBool>);
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn begin(state: &JobState) -> Result<RunGuard, AppError> {
+    if state.running.swap(true, Ordering::SeqCst) {
+        return Err(AppError::new("Another operation is already running."));
+    }
+    state.cancel.store(false, Ordering::SeqCst);
+    Ok(RunGuard(state.running.clone()))
+}
+
+#[tauri::command]
+async fn run_diagnosis(
+    app: AppHandle,
+    state: State<'_, JobState>,
+    port: Option<String>,
+    on_event: Channel<DiagEvent>,
+) -> Result<(), AppError> {
+    let exe = resource(&app, "avrdude/avrdude.exe")?;
+    let conf = resource(&app, "avrdude/avrdude.conf")?;
+    let fw = resource(&app, "firmware")?;
+    let _guard = begin(&state)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || -> Result<DiagReport, AppError> {
+        let stage = |t: &str| {
+            let _ = ch.send(DiagEvent::Stage { text: t.into() });
+        };
+        stage("Looking for the board on USB...");
+        let usb = devices::detect()?;
+        let chosen = match &usb {
+            devices::UsbState::Ports { ports } => port
+                .as_deref()
+                .and_then(|p| ports.iter().find(|x| x.port == p))
+                .or_else(|| ports.first())
+                .cloned(),
+            _ => None,
+        };
+        let probe = match &chosen {
+            Some(p) if p.board_guess.as_deref() != Some("Arduino Uno R4") => {
+                let tools = diagnosis::Tools {
+                    exe: &exe,
+                    conf: &conf,
+                    firmware: &fw,
+                };
+                Some(diagnosis::probe(
+                    &tools,
+                    &p.port,
+                    p.board_guess.as_deref(),
+                    &cancel,
+                    stage,
+                    |l| {
+                        let _ = ch.send(DiagEvent::Line { text: l.into() });
+                    },
+                )?)
+            }
+            _ => None,
+        };
+        let diagnosis = diagnosis::diagnose(&usb, chosen.as_ref(), probe.as_ref());
+        Ok(DiagReport {
+            usb,
+            port: chosen,
+            probe,
+            diagnosis,
+        })
+    })
+    .await
+    .map_err(|e| AppError::new(format!("Diagnosis stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(DiagEvent::Done {
+        report: Box::new(report),
+    });
+    Ok(())
+}
+
 #[tauri::command]
 async fn run_avrdude(
     app: AppHandle,
@@ -67,15 +165,11 @@ async fn run_avrdude(
     expected_signature: Option<String>,
     on_event: Channel<AvrdudeEvent>,
 ) -> Result<(), AppError> {
-    if state.running.swap(true, Ordering::SeqCst) {
-        return Err(AppError::new("Another operation is already running."));
-    }
-    state.cancel.store(false, Ordering::SeqCst);
     let exe = resource(&app, "avrdude/avrdude.exe")?;
     let conf = resource(&app, "avrdude/avrdude.conf")?;
     let fw = resource(&app, "firmware")?;
+    let _guard = begin(&state)?;
     let cancel = state.cancel.clone();
-    let running = state.running.clone();
     let ch = on_event.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         avrdude::run_job(
@@ -93,7 +187,6 @@ async fn run_avrdude(
         )
     })
     .await;
-    running.store(false, Ordering::SeqCst);
     let done =
         result.map_err(|e| AppError::new(format!("Operation stopped unexpectedly: {e}")))??;
     let _ = on_event.send(done);
@@ -112,6 +205,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             detect_usb_state,
+            run_diagnosis,
             run_avrdude,
             cancel_avrdude
         ])

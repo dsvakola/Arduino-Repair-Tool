@@ -63,3 +63,47 @@ export function runAvrdude(
 }
 
 export const cancelAvrdude = (): Promise<void> => invoke<void>("cancel_avrdude");
+
+export interface ProbeResult {
+  responded: boolean;
+  signature: string | null;
+  chip: string | null;
+  outcome: Outcome;
+  attempts: number;
+  programmer: string | null;
+  baud: number | null;
+}
+
+export type Severity = "ok" | "warning" | "error" | "info";
+export type NextAction =
+  | "none"
+  | "uploadTest"
+  | "ispRepair"
+  | "changeCable"
+  | "closeOtherPrograms";
+
+export interface Diagnosis {
+  severity: Severity;
+  title: string;
+  cause: string;
+  steps: string[];
+  next: NextAction;
+}
+
+export interface DiagReport {
+  usb: UsbState;
+  port: PortInfo | null;
+  probe: ProbeResult | null;
+  diagnosis: Diagnosis;
+}
+
+export type DiagEvent =
+  | { event: "stage"; text: string }
+  | { event: "line"; text: string }
+  | { event: "done"; report: DiagReport };
+
+export function runDiagnosis(port: string | null, onEvent: (e: DiagEvent) => void): Promise<void> {
+  const channel = new Channel<DiagEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("run_diagnosis", { port, onEvent: channel });
+}

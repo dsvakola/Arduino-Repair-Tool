@@ -10,7 +10,29 @@
   <body>
     <main id="content">
       <h1>Arduino Repair Tool</h1>
-      <p>Diagnose and repair Arduino boards.</p>
+      <p class="lead">Connect the faulty board with a USB cable, then run the check.</p>
+
+      <section class="toolbar" aria-label="Diagnosis controls">
+        <label for="port">Port</label>
+        <select id="port" data-status="Choose the serial port of the board, or leave on Automatic.">
+          <option value="">Automatic</option>
+        </select>
+        <button id="refresh" type="button" data-status="Look for connected boards again.">Refresh</button>
+        <button id="diagnose" type="button" class="primary" data-status="Check the USB connection and ask the board's bootloader.">Diagnose board</button>
+        <button id="cancel" type="button" hidden data-status="Stop the check.">Cancel</button>
+      </section>
+
+      <div id="busy" class="busy" hidden role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="busy-text">Working...</span>
+      </div>
+
+      <section id="result" class="card" hidden aria-live="polite" data-status="Right-click to copy the diagnosis."></section>
+
+      <details id="log" class="log" data-status="Technical output of the programmer tool. Right-click to copy.">
+        <summary>Technical details</summary>
+        <pre id="log-text"></pre>
+      </details>
     </main>
     <footer id="statusbar">
       <span id="status-msg">Ready</span>

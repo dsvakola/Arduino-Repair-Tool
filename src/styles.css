@@ -1,10 +1,49 @@
-:root { font-family: "Segoe UI", sans-serif; font-size: 15px; color: #1d2733; background: #f4f6f8; }
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
-body { display: flex; flex-direction: column; }
-#content { flex: 1; overflow: auto; padding: 24px; }
-#statusbar { display: flex; justify-content: space-between; padding: 4px 12px; font-size: 12px; background: #e3e8ee; border-top: 1px solid #c9d1da; }
-@media (prefers-color-scheme: dark) {
-  :root { color: #e6ebf0; background: #1b2128; }
-  #statusbar { background: #252d36; border-color: #36404b; }
+:root {
+  --bg: #f4f6f8; --fg: #1d2733; --muted: #5a6877; --panel: #ffffff; --line: #c9d1da;
+  --bar: #e3e8ee; --accent: #0b6bcb; --accent-fg: #ffffff;
+  --ok: #1a7f37; --warn: #9a6700; --err: #c62828; --info: #0b6bcb;
+  font-family: "Segoe UI", sans-serif; font-size: 15px; color: var(--fg); background: var(--bg);
 }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b2128; --fg: #e6ebf0; --muted: #9aa7b5; --panel: #232b34; --line: #36404b;
+    --bar: #252d36; --accent: #4c9aff; --accent-fg: #0b1624;
+    --ok: #4ac26b; --warn: #e3b341; --err: #ff6b6b; --info: #4c9aff;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
+#content { flex: 1; overflow: auto; padding: 24px 28px; }
+h1 { margin: 0 0 4px; font-size: 24px; }
+.lead { margin: 0 0 18px; color: var(--muted); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+select, button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); }
+select { min-width: 240px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.55; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.busy { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; color: var(--muted); }
+.spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.card { background: var(--panel); border: 1px solid var(--line); border-left: 6px solid var(--info); border-radius: 8px; padding: 16px 20px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 6px; font-size: 19px; }
+.card .cause { margin: 0 0 10px; }
+.card ol { margin: 0 0 10px; padding-left: 22px; }
+.card li { margin-bottom: 4px; }
+.card .next { font-weight: 600; margin: 8px 0 0; }
+.card .meta { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.sev-ok { border-left-color: var(--ok); } .sev-ok h2 { color: var(--ok); }
+.sev-warning { border-left-color: var(--warn); } .sev-warning h2 { color: var(--warn); }
+.sev-error { border-left-color: var(--err); } .sev-error h2 { color: var(--err); }
+.log summary { cursor: pointer; color: var(--muted); }
+.log pre { max-height: 220px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font: 12px Consolas, monospace; white-space: pre-wrap; }
+#statusbar { display: flex; justify-content: space-between; gap: 12px; padding: 4px 12px; font-size: 12px; background: var(--bar); border-top: 1px solid var(--line); }
+#status-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status-ver { white-space: nowrap; }
+.ctx-menu { position: fixed; z-index: 10; min-width: 160px; padding: 4px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,0.25); }
+.ctx-menu button { text-align: left; border: 0; background: transparent; padding: 6px 10px; border-radius: 4px; }
+.ctx-menu button:hover:not(:disabled) { background: var(--bar); }
