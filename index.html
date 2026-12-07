@@ -10,6 +10,11 @@
   <body>
     <main id="content">
       <h1>Arduino Repair Tool</h1>
+      <nav class="tabs" role="tablist">
+        <button id="tab-diagnose" type="button" role="tab" aria-selected="true" data-status="Check a connected board.">Diagnose</button>
+        <button id="tab-isp" type="button" role="tab" aria-selected="false" data-status="Repair a board using a healthy board as programmer.">ISP repair</button>
+      </nav>
+      <div id="view-diagnose">
       <p class="lead">Connect the faulty board with a USB cable, then run the check.</p>
 
       <section class="toolbar" aria-label="Diagnosis controls">
@@ -33,6 +38,8 @@
         <summary>Technical details</summary>
         <pre id="log-text"></pre>
       </details>
+      </div>
+      <div id="view-isp" hidden><div id="wizard"></div></div>
     </main>
     <footer id="statusbar">
       <span id="status-msg">Ready</span>

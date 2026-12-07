@@ -35,6 +35,9 @@ pub struct JobSpec {
     /// Pass -n (do not write anything), used for read-only probing.
     #[serde(default)]
     pub dry_run: bool,
+    /// Pass -F (carry on despite a signature mismatch), used when the chip type is not known yet.
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -127,6 +130,9 @@ pub fn build_args(
     }
     if job.no_erase {
         a.push("-D".into());
+    }
+    if job.force {
+        a.push("-F".into());
     }
     if job.dry_run {
         // -v makes avrdude print the device signature, which probing relies on.
@@ -404,6 +410,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             ],
             no_erase: false,
             dry_run: false,
+            force: false,
         };
         let a = build_args(&r.join("avrdude/avrdude.conf"), &fw, &job).unwrap();
         assert!(a.contains(&"lfuse:w:0xFF:m".to_string()));
@@ -451,6 +458,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             operations: vec![],
             no_erase: false,
             dry_run: true,
+            force: false,
         };
         let cancel = AtomicBool::new(false);
         let mut lines = 0;
@@ -487,6 +495,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             operations: vec![],
             no_erase: false,
             dry_run: true,
+            force: false,
         };
         let cancel = AtomicBool::new(true);
         let ev = run_job(

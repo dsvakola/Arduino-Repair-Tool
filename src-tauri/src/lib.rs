@@ -2,6 +2,7 @@ mod avrdude;
 mod devices;
 mod diagnosis;
 mod error;
+mod isp;
 
 use avrdude::{AvrdudeEvent, JobSpec};
 use error::AppError;
@@ -158,6 +159,48 @@ async fn run_diagnosis(
 }
 
 #[tauri::command]
+fn list_isp_targets() -> Vec<isp::IspTarget> {
+    isp::targets()
+}
+
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+enum IspEvent {
+    Line { text: String },
+    Done { result: isp::IspTestResult },
+}
+
+#[tauri::command]
+async fn run_isp_test(
+    app: AppHandle,
+    state: State<'_, JobState>,
+    target_id: String,
+    port: String,
+    on_event: Channel<IspEvent>,
+) -> Result<(), AppError> {
+    let exe = resource(&app, "avrdude/avrdude.exe")?;
+    let conf = resource(&app, "avrdude/avrdude.conf")?;
+    let fw = resource(&app, "firmware")?;
+    let _guard = begin(&state)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let tools = diagnosis::Tools {
+            exe: &exe,
+            conf: &conf,
+            firmware: &fw,
+        };
+        isp::test_target(&tools, &target_id, &port, &cancel, |l| {
+            let _ = ch.send(IspEvent::Line { text: l.into() });
+        })
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The test stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(IspEvent::Done { result });
+    Ok(())
+}
+
+#[tauri::command]
 async fn run_avrdude(
     app: AppHandle,
     state: State<'_, JobState>,
@@ -206,6 +249,8 @@ pub fn run() {
             app_info,
             detect_usb_state,
             run_diagnosis,
+            list_isp_targets,
+            run_isp_test,
             run_avrdude,
             cancel_avrdude
         ])

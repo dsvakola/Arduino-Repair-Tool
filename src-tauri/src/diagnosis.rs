@@ -105,6 +105,7 @@ pub fn probe(
             operations: vec![],
             no_erase: false,
             dry_run: true,
+            force: false,
         };
         attempts += 1;
         let ev = avrdude::run_job(
@@ -183,6 +184,9 @@ pub enum NextAction {
     IspRepair,
     ChangeCable,
     CloseOtherPrograms,
+    CheckWiring,
+    ReplaceChip,
+    BurnBootloader,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

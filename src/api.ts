@@ -107,3 +107,51 @@ export function runDiagnosis(port: string | null, onEvent: (e: DiagEvent) => voi
   channel.onmessage = onEvent;
   return invoke<void>("run_diagnosis", { port, onEvent: channel });
 }
+
+export interface Wire {
+  signal: "sck" | "miso" | "mosi" | "reset" | "gnd" | "power";
+  programmerPin: string;
+  targetPin: string;
+}
+
+export interface IspTarget {
+  id: string;
+  name: string;
+  part: string;
+  wires: Wire[];
+  powerWire: Wire;
+  notes: string[];
+  chipReplaceable: boolean;
+}
+
+export interface IspTestResult {
+  signature: string | null;
+  chip: string | null;
+  diagnosis: Diagnosis;
+}
+
+export type IspEvent =
+  | { event: "line"; text: string }
+  | { event: "done"; result: IspTestResult };
+
+export const listIspTargets = (): Promise<IspTarget[]> => invoke<IspTarget[]>("list_isp_targets");
+
+export function runIspTest(
+  targetId: string,
+  port: string,
+  onEvent: (e: IspEvent) => void,
+): Promise<void> {
+  const channel = new Channel<IspEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("run_isp_test", { targetId, port, onEvent: channel });
+}
+
+/** Job that loads the ISP programmer sketch onto a healthy Uno-style board. */
+export const ispProgrammerJob = (port: string): JobSpec => ({
+  programmer: "arduino",
+  part: "m328p",
+  port,
+  baud: 115200,
+  operations: [{ kind: "writeFlash", file: "arduinoisp_uno.hex" }],
+  noErase: true,
+});
