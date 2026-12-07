@@ -129,7 +129,9 @@ pub fn build_args(
         a.push("-D".into());
     }
     if job.dry_run {
+        // -v makes avrdude print the device signature, which probing relies on.
         a.push("-n".into());
+        a.push("-v".into());
     }
     for op in &job.operations {
         match op {
@@ -346,6 +348,14 @@ mod tests {
     }
 
     #[test]
+    fn parses_verbose_signature_line() {
+        let out = "HW Version: 3
+Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
+";
+        assert_eq!(parse_signature(out).as_deref(), Some("1E950F"));
+    }
+
+    #[test]
     fn classifies_failures() {
         assert_eq!(
             classify_output(
@@ -401,6 +411,11 @@ mod tests {
             a.iter()
                 .any(|x| x.starts_with("flash:w:") && x.ends_with(":i"))
         );
+
+        let mut probe = job.clone();
+        probe.dry_run = true;
+        let a = build_args(&r.join("avrdude/avrdude.conf"), &fw, &probe).unwrap();
+        assert!(a.contains(&"-n".to_string()) && a.contains(&"-v".to_string()));
 
         let mut bad = job.clone();
         bad.port = Some("COM5 -x".into());
