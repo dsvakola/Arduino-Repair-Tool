@@ -167,18 +167,35 @@ pub fn describe_plan(target_id: &str, signature: &str) -> Result<Vec<String>, Ap
     Ok(lines)
 }
 
-/// Blink for the chip (hex file, avrdude part) when uploading through its bootloader.
-pub fn blink_for(signature: &str) -> Result<(&'static str, &'static str), AppError> {
-    match signature.to_ascii_uppercase().as_str() {
-        SIG_328P => Ok(("blink_uno.hex", "m328p")),
-        SIG_ATMEGA8 => Ok(("blink_atmega8.hex", "m8")),
-        SIG_2560 => Ok(("blink_mega.hex", "m2560")),
-        SIG_328 => Ok(("blink_uno.hex", "m328")),
-        SIG_328PB => Ok(("blink_uno.hex", "m328pb")),
-        _ => Err(AppError::new(
-            "The Blink test is not available for this chip.",
-        )),
+/// The Blink rates offered: the LED is on, then off, for this many milliseconds.
+pub const BLINK_RATES: [u32; 3] = [100, 1000, 5000];
+
+fn check_rate(ms: u32) -> Result<u32, AppError> {
+    if BLINK_RATES.contains(&ms) {
+        Ok(ms)
+    } else {
+        Err(AppError::new(
+            "Choose a blink rate of 100, 1000 or 5000 ms.",
+        ))
     }
+}
+
+/// Blink for the chip (hex file, avrdude part) when uploading through its bootloader.
+pub fn blink_for(signature: &str, ms: u32) -> Result<(String, &'static str), AppError> {
+    let ms = check_rate(ms)?;
+    let (name, part) = match signature.to_ascii_uppercase().as_str() {
+        SIG_328P => ("uno", "m328p"),
+        SIG_ATMEGA8 => ("atmega8", "m8"),
+        SIG_2560 => ("mega", "m2560"),
+        SIG_328 => ("uno", "m328"),
+        SIG_328PB => ("uno", "m328pb"),
+        _ => {
+            return Err(AppError::new(
+                "The Blink test is not available for this chip.",
+            ));
+        }
+    };
+    Ok((format!("blink_{name}_{ms}.hex"), part))
 }
 
 fn result(
@@ -430,6 +447,7 @@ pub struct BlinkRequest<'a> {
     pub signature: &'a str,
     pub programmer: &'a str,
     pub baud: u32,
+    pub rate_ms: u32,
     pub backup_dir: Option<&'a Path>,
 }
 
@@ -439,7 +457,7 @@ pub fn upload_blink(
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(RepairEvent),
 ) -> Result<RepairResult, AppError> {
-    let (file, part) = blink_for(req.signature)?;
+    let (file, part) = blink_for(req.signature, req.rate_ms)?;
     let job = |ops: Vec<Operation>, dry: bool| JobSpec {
         programmer: req.programmer.into(),
         part: part.into(),
@@ -483,7 +501,7 @@ pub fn upload_blink(
         }
     }
     stage(emit, "Uploading the Blink test...");
-    let ops = vec![Operation::WriteFlash { file: file.into() }];
+    let ops = vec![Operation::WriteFlash { file }];
     let (outcome, _) = step(tools, &job(ops, false), cancel, emit)?;
     let chip = chip_name(req.signature).unwrap_or("the chip");
     Ok(match outcome {
@@ -619,12 +637,14 @@ pub fn load_isp_programmer(
 pub fn r4_blink_command(
     variant: &str,
     port: Option<&str>,
+    rate_ms: u32,
     firmware: &Path,
     r4_dir: &Path,
 ) -> Result<(PathBuf, Vec<String>), AppError> {
+    let ms = check_rate(rate_ms)?;
     match variant {
         "minima" => {
-            let file = avrdude::firmware_path(firmware, "blink_r4_minima.bin")?;
+            let file = avrdude::firmware_path(firmware, &format!("blink_r4_minima_{ms}.bin"))?;
             Ok((
                 r4_dir.join("dfu-util.exe"),
                 vec![
@@ -641,7 +661,7 @@ pub fn r4_blink_command(
             let port = port
                 .filter(|p| avrdude::valid_port(p))
                 .ok_or_else(|| AppError::new("Choose the serial port of the Uno R4 WiFi."))?;
-            let file = avrdude::firmware_path(firmware, "blink_r4_wifi.bin")?;
+            let file = avrdude::firmware_path(firmware, &format!("blink_r4_wifi_{ms}.bin"))?;
             Ok((
                 r4_dir.join("bossac.exe"),
                 vec![
@@ -663,10 +683,11 @@ pub fn upload_blink_r4(
     r4_dir: &Path,
     variant: &str,
     port: Option<&str>,
+    rate_ms: u32,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(RepairEvent),
 ) -> Result<RepairResult, AppError> {
-    let (exe, args) = r4_blink_command(variant, port, firmware, r4_dir)?;
+    let (exe, args) = r4_blink_command(variant, port, rate_ms, firmware, r4_dir)?;
     stage(emit, "Uploading the Blink test to the Uno R4...");
     let (out, exit) = avrdude::run(&exe, &args, cancel, |o| {
         if let avrdude::Out::Line(text) = o {
@@ -815,9 +836,12 @@ mod tests {
                 }
             }
         }
-        for s in [SIG_328P, SIG_ATMEGA8, SIG_2560] {
-            let (f, _) = blink_for(s).unwrap();
-            assert!(avrdude::firmware_path(&fw, f).is_ok(), "{f}");
+        for s in [SIG_328P, SIG_328, SIG_328PB, SIG_ATMEGA8, SIG_2560] {
+            for ms in BLINK_RATES {
+                let (f, _) = blink_for(s, ms).unwrap();
+                assert!(avrdude::firmware_path(&fw, &f).is_ok(), "{f}");
+            }
+            assert!(blink_for(s, 500).is_err());
         }
     }
 
@@ -871,6 +895,7 @@ mod tests {
             signature: SIG_328P,
             programmer: "arduino",
             baud: 115200,
+            rate_ms: 1000,
             backup_dir: None,
         };
         assert!(
@@ -884,15 +909,17 @@ mod tests {
     fn r4_commands_follow_the_arduino_platform() {
         let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
         let (fw, dir) = (r.join("firmware"), r.join("r4"));
-        let (exe, a) = r4_blink_command("minima", None, &fw, &dir).unwrap();
+        let (exe, a) = r4_blink_command("minima", None, 100, &fw, &dir).unwrap();
         assert!(exe.ends_with("dfu-util.exe"));
         assert!(a.contains(&"0x2341:0x0069,:0x0369".to_string()) && a.contains(&"-a0".to_string()));
-        assert!(r4_blink_command("wifi", None, &fw, &dir).is_err());
-        assert!(r4_blink_command("wifi", Some("COM3 -x"), &fw, &dir).is_err());
-        let (exe, a) = r4_blink_command("wifi", Some("COM7"), &fw, &dir).unwrap();
+        assert!(r4_blink_command("wifi", None, 1000, &fw, &dir).is_err());
+        assert!(r4_blink_command("wifi", Some("COM3 -x"), 1000, &fw, &dir).is_err());
+        let (exe, a) = r4_blink_command("wifi", Some("COM7"), 5000, &fw, &dir).unwrap();
         assert!(exe.ends_with("bossac.exe"));
         assert_eq!(a[0], "--port=COM7");
-        assert!(r4_blink_command("other", None, &fw, &dir).is_err());
+        assert!(a.iter().any(|x| x.ends_with("blink_r4_wifi_5000.bin")));
+        assert!(r4_blink_command("minima", None, 250, &fw, &dir).is_err());
+        assert!(r4_blink_command("other", None, 1000, &fw, &dir).is_err());
     }
 
     #[test]

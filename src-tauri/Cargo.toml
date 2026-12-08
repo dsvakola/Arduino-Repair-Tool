@@ -1,6 +1,6 @@
 [package]
 name = "arduino-repair-tool"
-version = "0.0.3"
+version = "0.0.4"
 description = "Diagnoses and repairs Arduino boards"
 authors = ["Vidyasagar Academy"]
 edition = "2024"

@@ -162,7 +162,7 @@ pub fn probe(
                 .is_some_and(|s| s != "000000" && s != "FFFFFF");
             if alive {
                 let sig = signature.unwrap_or_default();
-                let blink = crate::repair::blink_for(&sig).is_ok();
+                let blink = crate::repair::blink_for(&sig, 1000).is_ok();
                 return Ok(ProbeResult {
                     responded: true,
                     chip: chip_name(&sig).map(str::to_string),
