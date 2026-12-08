@@ -227,12 +227,41 @@ fn stage(emit: &mut dyn FnMut(RepairEvent), text: &str) {
     emit(RepairEvent::Stage { text: text.into() });
 }
 
-fn backup_file(dir: &Path, signature: &str) -> PathBuf {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    dir.join(format!("backup_{signature}_{secs}.hex"))
+/// Date and time as dd-mm-yyyy-hh.mmAM/PM, for example 08-12-2026-12.16PM.
+pub fn stamp(day: u16, month: u16, year: u16, hour: u16, minute: u16) -> String {
+    let (h12, half) = match hour {
+        0 => (12, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        _ => (hour - 12, "PM"),
+    };
+    format!("{day:02}-{month:02}-{year:04}-{h12:02}.{minute:02}{half}")
+}
+
+/// The computer's local date and time, as `stamp` writes it.
+#[cfg(windows)]
+fn local_stamp() -> String {
+    // SAFETY: GetLocalTime only fills the returned structure.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    stamp(t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute)
+}
+
+#[cfg(not(windows))]
+fn local_stamp() -> String {
+    stamp(1, 1, 1970, 0, 0)
+}
+
+/// A new backup file named by the local date and time. An existing file is never
+/// overwritten: a second backup in the same minute gets -2, then -3 and so on.
+fn backup_file(dir: &Path, stamp: &str) -> PathBuf {
+    let first = dir.join(format!("{stamp}.hex"));
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| dir.join(format!("{stamp}-{n}.hex")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
 }
 
 /// Saves the current flash contents. Returns the file, or the outcome that stopped it.
@@ -240,12 +269,11 @@ fn backup(
     tools: &Tools,
     base: &JobSpec,
     dir: &Path,
-    signature: &str,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(RepairEvent),
 ) -> Result<Result<PathBuf, Outcome>, AppError> {
     std::fs::create_dir_all(dir)?;
-    let file = backup_file(dir, signature);
+    let file = backup_file(dir, &local_stamp());
     stage(emit, "Saving a backup of the current chip contents...");
     let mut job = base.clone();
     job.operations.clear();
@@ -342,14 +370,7 @@ pub fn burn(
 
     let mut saved = None;
     if let Some(dir) = req.backup_dir {
-        match backup(
-            tools,
-            &isp(vec![], false),
-            dir,
-            req.expected_signature,
-            cancel,
-            emit,
-        )? {
+        match backup(tools, &isp(vec![], false), dir, cancel, emit)? {
             Ok(f) => saved = Some(f),
             Err(o) => return Ok(backup_failed(o)),
         }
@@ -456,7 +477,7 @@ pub fn upload_blink(
     }
     let mut saved = None;
     if let Some(dir) = req.backup_dir {
-        match backup(tools, &job(vec![], false), dir, req.signature, cancel, emit)? {
+        match backup(tools, &job(vec![], false), dir, cancel, emit)? {
             Ok(f) => saved = Some(f),
             Err(o) => return Ok(backup_failed(o)),
         }
@@ -899,13 +920,24 @@ mod tests {
     }
 
     #[test]
-    fn backup_names_are_unique_per_signature() {
-        let d = Path::new("x");
-        assert!(
-            backup_file(d, "1E950F")
-                .to_string_lossy()
-                .contains("backup_1E950F_")
-        );
+    fn backup_names_use_local_date_and_time() {
+        assert_eq!(stamp(8, 12, 2026, 12, 16), "08-12-2026-12.16PM");
+        assert_eq!(stamp(8, 12, 2026, 0, 5), "08-12-2026-12.05AM");
+        assert_eq!(stamp(1, 2, 2027, 9, 30), "01-02-2027-09.30AM");
+        assert_eq!(stamp(1, 2, 2027, 23, 59), "01-02-2027-11.59PM");
+    }
+
+    #[test]
+    fn backups_in_the_same_minute_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("art_bk_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = backup_file(&dir, "08-12-2026-12.16PM");
+        assert!(a.ends_with("08-12-2026-12.16PM.hex"));
+        std::fs::write(&a, b"x").unwrap();
+        let b = backup_file(&dir, "08-12-2026-12.16PM");
+        assert!(b.ends_with("08-12-2026-12.16PM-2.hex"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

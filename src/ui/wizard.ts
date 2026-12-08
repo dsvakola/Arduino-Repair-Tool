@@ -10,6 +10,7 @@ import {
   type DiagReport,
   type Diagnosis,
   type IspTarget,
+  type PortInfo,
   type RepairEvent,
   type RepairResult,
   type UsbState,
@@ -227,13 +228,34 @@ function stepTarget(): Node[] {
   ];
 }
 
+/**
+ * Why a port cannot be the ISP programmer, or null when it may be one. Only an Uno R3
+ * (or an Uno-compatible clone, which the tool checks before writing) can run the
+ * ISP programmer sketch used here.
+ */
+function notProgrammer(p: PortInfo): string | null {
+  const g = p.boardGuess ?? "";
+  if (!p.usb) return "This is not a USB board port.";
+  if (g.includes("Uno R4"))
+    return "An Arduino Uno R4 cannot be the programmer: it uses a different chip and cannot run the ISP programmer sketch. Use a healthy Arduino Uno R3. The R4 itself is fine.";
+  if (g.includes("Mega"))
+    return "An Arduino Mega cannot be the programmer in this tool. Use a healthy Arduino Uno R3. The Mega itself is fine.";
+  return null;
+}
+
 function stepProgrammer(): Node[] {
-  const usbPorts = usb.ports.filter((p) => p.usb);
+  const usbPorts = usb.ports.filter((p) => notProgrammer(p) === null);
   if (usbPorts.length === 1 && !s.port) s.port = usbPorts[0].port;
   const sel = h("select", { id: "wiz-port" });
   sel.dataset.status = "Choose the port of the HEALTHY board that will act as the programmer.";
   sel.replaceChildren(new Option("Choose the healthy board's port", ""));
-  for (const p of usb.ports) sel.append(new Option(portLabel(p), p.port));
+  for (const p of usb.ports) {
+    const bad = notProgrammer(p) !== null;
+    const o = new Option(portLabel(p) + (bad ? " (cannot be the programmer)" : ""), p.port);
+    o.disabled = bad;
+    sel.append(o);
+  }
+  if (usb.ports.some((p) => p.port === s.port && notProgrammer(p) !== null)) s.port = "";
   sel.value = usb.ports.some((p) => p.port === s.port) ? s.port : "";
   sel.disabled = s.busy;
   sel.addEventListener("change", () => {
@@ -252,6 +274,10 @@ function stepProgrammer(): Node[] {
     h("div", { cls: "toolbar" }, h("label", { htmlFor: "wiz-port" }, "Port"), sel, refresh),
   ];
   if (usb.ports.length === 0) out.push(h("p", { cls: "warn" }, "No serial port found. Connect the healthy board and press Refresh."));
+  const unsuitable = usb.ports.filter((p) => p.usb && notProgrammer(p) !== null);
+  for (const p of unsuitable) out.push(h("p", { cls: "warn" }, `${p.port}: ${notProgrammer(p)}`));
+  if (usb.ports.length > 0 && usbPorts.length === 0)
+    out.push(h("p", { cls: "warn" }, "None of the connected boards can be the programmer. Connect a healthy Arduino Uno R3 and press Refresh."));
   if (usbPorts.length > 1) out.push(h("p", { cls: "warn" }, "More than one board is connected. Unplug the faulty board, or make sure the port you choose is the healthy board."));
   if (s.busy) {
     out.push(busy("Do not unplug the healthy board until this finishes."));

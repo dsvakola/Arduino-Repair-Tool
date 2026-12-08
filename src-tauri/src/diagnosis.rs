@@ -49,13 +49,13 @@ pub fn plan(board_guess: Option<&str>) -> Vec<Attempt> {
         programmer: "arduino",
         part: "m328p",
         baud: 115200,
-        label: "Uno-style bootloader (115200 baud)",
+        label: "Uno bootloader (115200 baud)",
     };
     let old_nano = Attempt {
         programmer: "arduino",
         part: "m328p",
         baud: 57600,
-        label: "Nano-style bootloader (57600 baud)",
+        label: "older Nano bootloader (57600 baud)",
     };
     let mega = Attempt {
         programmer: "wiring",
@@ -65,8 +65,10 @@ pub fn plan(board_guess: Option<&str>) -> Vec<Attempt> {
     };
     match board_guess {
         Some(g) if g.contains("Mega") => vec![mega, uno, old_nano],
-        Some(g) if g.contains("Nano") || g.contains("FTDI") => vec![old_nano, uno, mega],
-        _ => vec![uno, old_nano, mega],
+        Some(g) if g.contains("Uno R3") => vec![uno, old_nano, mega],
+        Some(g) if g.contains("FTDI") => vec![old_nano, uno, mega],
+        // Clone boards (CH340, CP210x, unknown) can be an Uno, a Nano or a Mega.
+        _ => vec![uno, mega, old_nano],
     }
 }
 
@@ -87,6 +89,12 @@ pub struct Tools<'a> {
     pub firmware: &'a Path,
 }
 
+/// Sync attempts per try: a quick first pass over every bootloader, then a patient second
+/// pass only when nothing answered, so a healthy board is found in seconds and a slow
+/// one is still not misjudged.
+const QUICK_ATTEMPTS: u32 = 1;
+const PATIENT_ATTEMPTS: u32 = 3;
+
 pub fn probe(
     tools: &Tools,
     port: &str,
@@ -97,82 +105,124 @@ pub fn probe(
 ) -> Result<ProbeResult, AppError> {
     let mut worst = Outcome::Failed;
     let mut attempts = 0;
-    for a in plan(board_guess) {
-        on_stage(&format!("Asking the bootloader on {port}: {}", a.label));
-        let job = JobSpec {
-            programmer: a.programmer.into(),
-            part: a.part.into(),
-            port: Some(port.into()),
-            baud: Some(a.baud),
-            operations: vec![],
-            no_erase: false,
-            dry_run: true,
-            force: false,
-            extra_args: vec![],
-        };
-        attempts += 1;
-        let ev = avrdude::run_job(
-            tools.exe,
-            tools.conf,
-            tools.firmware,
-            &job,
-            None,
-            cancel,
-            |o| {
-                if let avrdude::Out::Line(l) = o {
-                    on_line(&l);
-                }
-            },
-        )?;
-        let avrdude::JobResult {
-            outcome, signature, ..
-        } = ev;
-        if outcome == Outcome::Cancelled {
-            return Ok(ProbeResult {
-                responded: false,
-                signature: None,
-                chip: None,
-                outcome,
-                attempts,
-                programmer: None,
-                baud: None,
-                blink_supported: false,
-            });
-        }
-        let alive = signature
-            .as_deref()
-            .is_some_and(|s| s != "000000" && s != "FFFFFF");
-        if alive {
-            let sig = signature.unwrap_or_default();
-            let blink = crate::repair::blink_for(&sig).is_ok();
-            return Ok(ProbeResult {
-                responded: true,
-                chip: chip_name(&sig).map(str::to_string),
-                signature: Some(sig),
-                outcome: Outcome::Ok,
-                attempts,
-                programmer: Some(a.programmer.into()),
-                baud: Some(a.baud),
-                blink_supported: blink,
-            });
-        }
-        if rank(&outcome) > rank(&worst) {
-            worst = outcome;
-        }
-        if worst == Outcome::PortError {
-            break; // The port itself is the problem; other speeds will not help.
-        }
-    }
-    Ok(ProbeResult {
+    let tries = plan(board_guess);
+    let total = tries.len();
+    let silent = |outcome: Outcome, attempts: u32| ProbeResult {
         responded: false,
         signature: None,
         chip: None,
-        outcome: worst,
+        outcome,
         attempts,
         programmer: None,
         baud: None,
         blink_supported: false,
-    })
+    };
+    for (pass, sync_attempts) in [QUICK_ATTEMPTS, PATIENT_ATTEMPTS].into_iter().enumerate() {
+        for (i, a) in tries.iter().enumerate() {
+            on_stage(&format!(
+                "{port}: trying {} of {total}{}: {}",
+                i + 1,
+                if pass == 0 { "" } else { " again, more slowly" },
+                a.label
+            ));
+            let extra_args = if a.programmer == "arduino" {
+                vec!["-x".to_string(), format!("attempts={sync_attempts}")]
+            } else {
+                vec![]
+            };
+            let job = JobSpec {
+                programmer: a.programmer.into(),
+                part: a.part.into(),
+                port: Some(port.into()),
+                baud: Some(a.baud),
+                dry_run: true,
+                extra_args,
+                ..Default::default()
+            };
+            attempts += 1;
+            let ev = avrdude::run_job(
+                tools.exe,
+                tools.conf,
+                tools.firmware,
+                &job,
+                None,
+                cancel,
+                |o| {
+                    if let avrdude::Out::Line(l) = o {
+                        on_line(&l);
+                    }
+                },
+            )?;
+            let avrdude::JobResult { outcome, signature } = ev;
+            if outcome == Outcome::Cancelled {
+                return Ok(silent(outcome, attempts));
+            }
+            let alive = signature
+                .as_deref()
+                .is_some_and(|s| s != "000000" && s != "FFFFFF");
+            if alive {
+                let sig = signature.unwrap_or_default();
+                let blink = crate::repair::blink_for(&sig).is_ok();
+                return Ok(ProbeResult {
+                    responded: true,
+                    chip: chip_name(&sig).map(str::to_string),
+                    signature: Some(sig),
+                    outcome: Outcome::Ok,
+                    attempts,
+                    programmer: Some(a.programmer.into()),
+                    baud: Some(a.baud),
+                    blink_supported: blink,
+                });
+            }
+            if rank(&outcome) > rank(&worst) {
+                worst = outcome;
+            }
+            if worst == Outcome::PortError {
+                // The port itself is the problem; other speeds will not help.
+                return Ok(silent(worst, attempts));
+            }
+        }
+    }
+    Ok(silent(worst, attempts))
+}
+
+/// One line per connected board, for the "several boards" report.
+pub fn board_line(name: &str, probe: Option<&ProbeResult>, r4: Option<&R4Info>) -> String {
+    if let Some(info) = r4 {
+        return format!(
+            "{name}: Uno R4 {}{}.",
+            if info.variant == "wifi" {
+                "WiFi"
+            } else {
+                "Minima"
+            },
+            if info.bootloader_mode {
+                " in bootloader mode"
+            } else {
+                ", running a program"
+            }
+        );
+    }
+    match probe {
+        Some(p) if p.responded => {
+            let chip = p.chip.as_deref().unwrap_or("unknown chip");
+            let extra = if p.chip.as_deref() == Some("ATmega8") {
+                " (ATmega8 board, uses MiniCore in the IDE)"
+            } else {
+                ""
+            };
+            format!(
+                "{name}: healthy, {chip}{extra}, signature {}.",
+                p.signature.as_deref().unwrap_or("")
+            )
+        }
+        Some(p) if p.outcome == Outcome::PortError => {
+            format!("{name}: port busy (close the Arduino IDE or Serial Monitor).")
+        }
+        Some(p) if p.outcome == Outcome::Cancelled => format!("{name}: check cancelled."),
+        Some(_) => format!("{name}: no bootloader answers (needs the ISP repair)."),
+        None => format!("{name}: not checked."),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -235,17 +285,18 @@ pub fn diagnose_nothing() -> Diagnosis {
 }
 
 /// More than one board is connected and none was chosen.
-pub fn diagnose_several(count: usize) -> Diagnosis {
-    d(
-        Severity::Warning,
-        "More than one board is connected",
-        &format!("{count} boards are connected, so the tool will not guess which one to check."),
-        &[
-            "Unplug every board except the one you want to check, then press Diagnose again.",
-            "Or choose the board in the Port list.",
-        ],
-        NextAction::ChooseBoard,
-    )
+pub fn diagnose_several(lines: &[String]) -> Diagnosis {
+    let mut steps = lines.to_vec();
+    steps.push(
+        "To repair or upload to one of them, choose it in the Port list (or unplug the others) and press Diagnose again.".into(),
+    );
+    Diagnosis {
+        severity: Severity::Info,
+        title: format!("{} boards are connected", lines.len()),
+        cause: "Each board was checked. Nothing was written to any of them.".into(),
+        steps,
+        next: NextAction::ChooseBoard,
+    }
 }
 
 /// The board the user chose has gone.
@@ -531,7 +582,9 @@ mod tests {
 
     #[test]
     fn several_boards_are_never_guessed() {
-        assert_eq!(diagnose_several(2).next, NextAction::ChooseBoard);
+        let r = diagnose_several(&["COM3: healthy".into(), "COM8: healthy".into()]);
+        assert_eq!(r.next, NextAction::ChooseBoard);
+        assert!(r.title.starts_with("2 boards"));
         assert_eq!(diagnose_missing("COM9").next, NextAction::ChooseBoard);
     }
 
@@ -572,6 +625,11 @@ mod tests {
         assert_eq!(plan(Some("Arduino Mega"))[0].part, "m2560");
         assert_eq!(plan(Some("Arduino Uno R3"))[0].baud, 115200);
         assert_eq!(plan(Some("FTDI board (Nano or similar)"))[0].baud, 57600);
+        // A CH340 board may be a Mega clone: the Mega bootloader is asked second, not last.
+        assert_eq!(
+            plan(Some("CH340 board (clone Uno or Nano)"))[1].part,
+            "m2560"
+        );
     }
 
     #[test]
@@ -589,6 +647,20 @@ mod tests {
     fn chip_names() {
         assert_eq!(chip_name("1e9307"), Some("ATmega8"));
         assert_eq!(chip_name("000000"), None);
+    }
+
+    #[test]
+    fn board_lines_name_the_chip() {
+        let mut p = probe_result(true, Outcome::Ok, Some("ATmega8"));
+        p.signature = Some("1E9307".into());
+        assert!(board_line("COM8", Some(&p), None).contains("MiniCore"));
+        let r4 = R4Info {
+            variant: "wifi".into(),
+            bootloader_mode: false,
+        };
+        assert!(board_line("COM12", None, Some(&r4)).contains("Uno R4 WiFi"));
+        let dead = probe_result(false, Outcome::NotInSync, None);
+        assert!(board_line("COM3", Some(&dead), None).contains("ISP"));
     }
 
     #[test]

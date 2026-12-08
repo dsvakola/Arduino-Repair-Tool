@@ -130,7 +130,54 @@ async fn run_diagnosis(
         };
         match devices::pick(&usb, port.as_deref(), exclude.as_deref()) {
             devices::Pick::Nothing => {}
-            devices::Pick::Several(n) => report.diagnosis = diagnosis::diagnose_several(n),
+            devices::Pick::Several(_) => {
+                let tools = diagnosis::Tools {
+                    exe: &exe,
+                    conf: &conf,
+                    firmware: &fw,
+                };
+                let mut lines = Vec::new();
+                for p in usb.ports.iter().filter(|p| p.usb) {
+                    let name = match p.board_guess.as_deref() {
+                        Some(g) => format!("{} ({g})", p.port),
+                        None => p.port.clone(),
+                    };
+                    if exclude
+                        .as_deref()
+                        .is_some_and(|x| x.eq_ignore_ascii_case(&p.port))
+                    {
+                        lines.push(format!("{name}: the programmer board, not checked."));
+                        continue;
+                    }
+                    let r4 = p.board_guess.as_deref().and_then(diagnosis::r4_info);
+                    if r4.is_some() {
+                        lines.push(diagnosis::board_line(&name, None, r4.as_ref()));
+                        continue;
+                    }
+                    let probe = diagnosis::probe(
+                        &tools,
+                        &p.port,
+                        p.board_guess.as_deref(),
+                        &cancel,
+                        stage,
+                        |l| {
+                            let _ = ch.send(DiagEvent::Line { text: l.into() });
+                        },
+                    )?;
+                    lines.push(diagnosis::board_line(&name, Some(&probe), None));
+                    if probe.outcome == avrdude::Outcome::Cancelled {
+                        break;
+                    }
+                }
+                for o in &usb.others {
+                    lines.push(format!(
+                        "{}: {}",
+                        o.name,
+                        diagnosis::diagnose_other(o).title
+                    ));
+                }
+                report.diagnosis = diagnosis::diagnose_several(&lines);
+            }
             devices::Pick::Missing(k) => report.diagnosis = diagnosis::diagnose_missing(&k),
             devices::Pick::Other(dev) => {
                 if dev.kind == devices::OtherKind::R4MinimaBootloader && dev.problem == 0 {
