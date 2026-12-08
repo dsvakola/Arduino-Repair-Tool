@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -60,20 +60,17 @@ pub enum Outcome {
     /// Signature differs from the selected part.
     SignatureMismatch,
     Cancelled,
+    /// The tool went silent or ran far too long and was stopped.
+    TimedOut,
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "event", rename_all = "camelCase")]
-pub enum AvrdudeEvent {
-    Line {
-        text: String,
-    },
-    Done {
-        success: bool,
-        outcome: Outcome,
-        signature: Option<String>,
-    },
+/// Result of one avrdude run.
+#[derive(Debug, Clone)]
+pub struct JobResult {
+    /// `Outcome::Ok` only when avrdude itself reported success.
+    pub outcome: Outcome,
+    pub signature: Option<String>,
 }
 
 pub fn firmware_path(firmware_dir: &Path, file: &str) -> Result<PathBuf, AppError> {
@@ -216,13 +213,66 @@ pub fn classify_output(output: &str, exit_ok: bool, expected: Option<&str>) -> O
     }
 }
 
-/// Runs avrdude, streaming each output line to `on_line`. Stops early if `cancel` is set.
+/// One piece of output from a running tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Out {
+    Line(String),
+    /// avrdude progress bar, for example ("Writing", 40).
+    Progress {
+        task: String,
+        percent: u8,
+    },
+}
+
+/// How a tool run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Success,
+    Failure,
+    Cancelled,
+    /// Stopped because the tool went silent or ran far too long.
+    TimedOut,
+}
+
+/// A tool that prints nothing for this long is considered stuck.
+pub const IDLE_LIMIT: Duration = Duration::from_secs(90);
+/// No job of this tool takes longer than this, even a full Mega backup over ISP.
+pub const TOTAL_LIMIT: Duration = Duration::from_secs(20 * 60);
+
+/// Reads avrdude's progress bar ("Writing | #####...") from a partial line.
+pub fn parse_progress(partial: &str) -> Option<(String, u8)> {
+    let (task, rest) = partial.split_once('|')?;
+    let task = task.trim();
+    if !matches!(task, "Reading" | "Writing" | "Erasing") {
+        return None;
+    }
+    let hashes = rest.chars().filter(|&c| c == '#').count();
+    Some((task.to_string(), (hashes * 2).min(100) as u8))
+}
+
+enum Msg {
+    Line(String),
+    Progress(String, u8),
+}
+
+/// Runs a tool, streaming its output to `on_out`. Stops early on cancel, silence or overrun.
 pub fn run(
     exe: &Path,
     args: &[String],
     cancel: &AtomicBool,
-    mut on_line: impl FnMut(&str),
-) -> Result<(String, Option<bool>), AppError> {
+    on_out: impl FnMut(Out),
+) -> Result<(String, Exit), AppError> {
+    run_with_limits(exe, args, cancel, IDLE_LIMIT, TOTAL_LIMIT, on_out)
+}
+
+pub fn run_with_limits(
+    exe: &Path,
+    args: &[String],
+    cancel: &AtomicBool,
+    idle_limit: Duration,
+    total_limit: Duration,
+    mut on_out: impl FnMut(Out),
+) -> Result<(String, Exit), AppError> {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -237,7 +287,7 @@ pub fn run(
         .spawn()
         .map_err(|e| AppError::new(format!("Cannot start the programmer tool: {e}")))?;
 
-    let (tx, rx) = mpsc::channel::<String>();
+    let (tx, rx) = mpsc::channel::<Msg>();
     let mut readers = Vec::new();
     for stream in [
         child
@@ -256,39 +306,67 @@ pub fn run(
         readers.push(std::thread::spawn(move || {
             let mut stream = stream;
             let mut line = Vec::new();
-            let mut byte = [0u8; 1];
-            while let Ok(1) = stream.read(&mut byte) {
-                if byte[0] == b'\n' || byte[0] == b'\r' {
-                    if !line.is_empty() {
-                        let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
-                        line.clear();
+            let mut buf = [0u8; 256];
+            let mut last_pct: Option<u8> = None;
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for &b in &buf[..n] {
+                    if b == b'\n' || b == b'\r' {
+                        if !line.is_empty() {
+                            let _ = tx.send(Msg::Line(String::from_utf8_lossy(&line).into_owned()));
+                            line.clear();
+                        }
+                        last_pct = None;
+                    } else {
+                        line.push(b);
+                        if b == b'#'
+                            && let Some((task, pct)) =
+                                parse_progress(&String::from_utf8_lossy(&line))
+                            && last_pct != Some(pct)
+                        {
+                            last_pct = Some(pct);
+                            let _ = tx.send(Msg::Progress(task, pct));
+                        }
                     }
-                } else {
-                    line.push(byte[0]);
                 }
             }
             if !line.is_empty() {
-                let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
+                let _ = tx.send(Msg::Line(String::from_utf8_lossy(&line).into_owned()));
             }
         }));
     }
     drop(tx);
 
+    let started = Instant::now();
+    let mut last_activity = Instant::now();
     let mut all = String::new();
-    let mut cancelled = false;
+    let mut stop: Option<Exit> = None;
+    let handle = |m: Msg, all: &mut String, on_out: &mut dyn FnMut(Out)| match m {
+        Msg::Line(l) => {
+            all.push_str(&l);
+            all.push('\n');
+            on_out(Out::Line(l));
+        }
+        Msg::Progress(task, percent) => on_out(Out::Progress { task, percent }),
+    };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(l) => {
-                on_line(&l);
-                all.push_str(&l);
-                all.push('\n');
+            Ok(m) => {
+                last_activity = Instant::now();
+                handle(m, &mut all, &mut on_out);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if cancel.load(Ordering::Relaxed) {
+            stop = Some(Exit::Cancelled);
+        } else if last_activity.elapsed() > idle_limit || started.elapsed() > total_limit {
+            stop = Some(Exit::TimedOut);
+        }
+        if stop.is_some() {
             let _ = child.kill();
-            cancelled = true;
             break;
         }
     }
@@ -296,19 +374,15 @@ pub fn run(
     for r in readers {
         let _ = r.join();
     }
-    while let Ok(l) = rx.try_recv() {
-        on_line(&l);
-        all.push_str(&l);
-        all.push('\n');
+    while let Ok(m) = rx.try_recv() {
+        handle(m, &mut all, &mut on_out);
     }
-    Ok((
-        all,
-        if cancelled {
-            None
-        } else {
-            Some(status.success())
-        },
-    ))
+    let exit = stop.unwrap_or(if status.success() {
+        Exit::Success
+    } else {
+        Exit::Failure
+    });
+    Ok((all, exit))
 }
 
 pub fn run_job(
@@ -318,19 +392,18 @@ pub fn run_job(
     job: &JobSpec,
     expected_signature: Option<&str>,
     cancel: &AtomicBool,
-    mut on_line: impl FnMut(&str),
-) -> Result<AvrdudeEvent, AppError> {
+    on_out: impl FnMut(Out),
+) -> Result<JobResult, AppError> {
     let args = build_args(conf, firmware_dir, job)?;
-    let (out, exit_ok) = run(exe, &args, cancel, &mut on_line)?;
-    let (outcome, success) = match exit_ok {
-        None => (Outcome::Cancelled, false),
-        Some(ok) => {
-            let o = classify_output(&out, ok, expected_signature);
-            (o.clone(), ok && o == Outcome::Ok)
+    let (out, exit) = run(exe, &args, cancel, on_out)?;
+    let outcome = match exit {
+        Exit::Cancelled => Outcome::Cancelled,
+        Exit::TimedOut => Outcome::TimedOut,
+        Exit::Success | Exit::Failure => {
+            classify_output(&out, exit == Exit::Success, expected_signature)
         }
     };
-    Ok(AvrdudeEvent::Done {
-        success,
+    Ok(JobResult {
         outcome,
         signature: parse_signature(&out),
     })
@@ -479,15 +552,54 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
         )
         .unwrap();
         assert!(lines > 0);
-        match ev {
-            AvrdudeEvent::Done {
-                success, outcome, ..
-            } => {
-                assert!(!success);
-                assert_eq!(outcome, Outcome::PortError);
-            }
-            _ => panic!("expected Done"),
-        }
+        assert_eq!(ev.outcome, Outcome::PortError);
+    }
+
+    #[test]
+    fn progress_bar_is_parsed() {
+        assert_eq!(
+            parse_progress("Writing | #########################"),
+            Some(("Writing".to_string(), 50))
+        );
+        assert_eq!(
+            parse_progress(
+                "Reading | ################################################## | 100% 0.1s"
+            ),
+            Some(("Reading".to_string(), 100))
+        );
+        assert_eq!(parse_progress("avrdude: | x"), None);
+    }
+
+    #[test]
+    fn silent_tool_is_stopped() {
+        // avrdude waiting on a terminal prompt would hang forever; here it gets a short idle limit.
+        let r = res();
+        let cancel = AtomicBool::new(false);
+        let args = vec![
+            "-C".to_string(),
+            r.join("avrdude/avrdude.conf")
+                .to_string_lossy()
+                .into_owned(),
+            "-c".into(),
+            "dryrun".into(),
+            "-p".into(),
+            "m328p".into(),
+            "-t".into(),
+        ];
+        let (_, exit) = run_with_limits(
+            &r.join("avrdude/avrdude.exe"),
+            &args,
+            &cancel,
+            Duration::from_millis(1500),
+            Duration::from_secs(30),
+            |_| {},
+        )
+        .unwrap();
+        // Terminal mode with stdin closed may also just exit; it must never hang.
+        assert!(matches!(
+            exit,
+            Exit::TimedOut | Exit::Success | Exit::Failure
+        ));
     }
 
     #[test]
@@ -516,6 +628,6 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
         )
         .unwrap();
         // Either cancelled before output, or process finished first.
-        assert!(matches!(ev, AvrdudeEvent::Done { .. }));
+        assert_ne!(ev.outcome, Outcome::Ok);
     }
 }

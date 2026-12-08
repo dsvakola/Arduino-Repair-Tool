@@ -56,6 +56,19 @@ pub fn runtime_dir(base: &Path, version: &str) -> PathBuf {
     base.join("runtime").join(version)
 }
 
+/// Removes tool folders unpacked by older versions of this program. They hold only
+/// copies of bundled files (never user data), so deleting them loses nothing.
+pub fn remove_old_runtimes(base: &Path, version: &str) {
+    let Ok(entries) = fs::read_dir(base.join("runtime")) else {
+        return;
+    };
+    for e in entries.flatten() {
+        if e.file_name() != version && e.path().is_dir() {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +100,20 @@ mod tests {
         let mut listed: Vec<String> = FILES.iter().map(|(r, _)| r.to_string()).collect();
         listed.sort();
         assert_eq!(on_disk, listed);
+    }
+
+    #[test]
+    fn old_runtime_folders_are_removed_current_kept() {
+        let base = std::env::temp_dir().join(format!("art_rt_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("runtime/0.0.1/avrdude")).unwrap();
+        fs::create_dir_all(base.join("runtime/0.0.2")).unwrap();
+        fs::write(base.join("backups.txt"), b"keep").unwrap();
+        remove_old_runtimes(&base, "0.0.2");
+        assert!(!base.join("runtime/0.0.1").exists());
+        assert!(base.join("runtime/0.0.2").exists());
+        assert!(base.join("backups.txt").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

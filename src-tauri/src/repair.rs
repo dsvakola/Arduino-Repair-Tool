@@ -1,6 +1,6 @@
 //! Repair actions: burn a bootloader through the ISP programmer, upload the Blink test.
 
-use crate::avrdude::{self, AvrdudeEvent, JobSpec, Operation, Outcome};
+use crate::avrdude::{self, JobSpec, Operation, Outcome};
 use crate::diagnosis::{Tools, chip_name};
 use crate::error::AppError;
 use crate::isp::{ISP_BAUD, ISP_PROGRAMMER};
@@ -11,12 +11,15 @@ use std::sync::atomic::AtomicBool;
 pub const SIG_328P: &str = "1E950F";
 pub const SIG_ATMEGA8: &str = "1E9307";
 pub const SIG_2560: &str = "1E9801";
+pub const SIG_328: &str = "1E9514";
+pub const SIG_328PB: &str = "1E9516";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum RepairEvent {
     Stage { text: String },
     Line { text: String },
+    Progress { task: String, percent: u8 },
     Done { result: RepairResult },
 }
 
@@ -46,26 +49,58 @@ fn fuse(name: &str, value: u8) -> Operation {
     }
 }
 
+fn ide_note(target_id: &str) -> &'static str {
+    match target_id {
+        "nano" => {
+            "In the Arduino IDE choose board \"Arduino Nano\" with processor \"ATmega328P\" (not \"ATmega328P (Old Bootloader)\")."
+        }
+        _ => "In the Arduino IDE choose board \"Arduino Uno\".",
+    }
+}
+
+fn optiboot_328_ops() -> Vec<Operation> {
+    // Same values as the Arduino Uno entry of the Arduino AVR core.
+    vec![
+        Operation::Erase,
+        fuse("lock", 0x3F),
+        fuse("efuse", 0xFD),
+        fuse("hfuse", 0xDE),
+        fuse("lfuse", 0xFF),
+        Operation::WriteFlash {
+            file: "optiboot_atmega328.hex".into(),
+        },
+        fuse("lock", 0x0F),
+    ]
+}
+
 /// Chooses fuses and bootloader for the chip found on the target board.
 pub fn burn_plan(target_id: &str, signature: &str) -> Result<BurnPlan, AppError> {
     let sig = signature.to_ascii_uppercase();
+    let uno_like = matches!(target_id, "uno-r3" | "uno-smd" | "nano");
     match (target_id, sig.as_str()) {
-        ("uno-r3" | "uno-smd" | "nano", SIG_328P) => Ok(BurnPlan {
+        (_, SIG_328P) if uno_like => Ok(BurnPlan {
             part: "m328p",
             chip: "ATmega328P",
-            // Same values as the Arduino Uno entry of the Arduino AVR core.
-            ops: vec![
-                Operation::Erase,
-                fuse("lock", 0x3F),
-                fuse("efuse", 0xFD),
-                fuse("hfuse", 0xDE),
-                fuse("lfuse", 0xFF),
-                Operation::WriteFlash {
-                    file: "optiboot_atmega328.hex".into(),
-                },
-                fuse("lock", 0x0F),
-            ],
-            note: None,
+            ops: optiboot_328_ops(),
+            note: Some(ide_note(target_id)),
+        }),
+        // The Uno bootloader reports itself as an ATmega328P, so the IDE accepts these
+        // pin-compatible chips as an ordinary Uno once the bootloader is in place.
+        (_, SIG_328) if uno_like => Ok(BurnPlan {
+            part: "m328",
+            chip: "ATmega328 (without P)",
+            ops: optiboot_328_ops(),
+            note: Some(
+                "This is an ATmega328 without the P (low-power) suffix. It runs Arduino sketches exactly like the ATmega328P. In the Arduino IDE choose board \"Arduino Uno\".",
+            ),
+        }),
+        (_, SIG_328PB) if uno_like => Ok(BurnPlan {
+            part: "m328pb",
+            chip: "ATmega328PB",
+            ops: optiboot_328_ops(),
+            note: Some(
+                "This is an ATmega328PB. It runs ordinary Uno sketches; its extra timers and serial ports are not used. In the Arduino IDE choose board \"Arduino Uno\".",
+            ),
         }),
         ("uno-r3", SIG_ATMEGA8) => Ok(BurnPlan {
             part: "m8",
@@ -78,9 +113,7 @@ pub fn burn_plan(target_id: &str, signature: &str) -> Result<BurnPlan, AppError>
                     file: "optiboot_flash_atmega8_UART0_115200_16000000L_B5.hex".into(),
                 },
             ],
-            note: Some(
-                "ATmega8 fallback: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11. Select \"Arduino Uno\" in the IDE only for small sketches.",
-            ),
+            note: Some(crate::diagnosis::ATMEGA8_LIMITS),
         }),
         ("mega", SIG_2560) => Ok(BurnPlan {
             part: "m2560",
@@ -97,11 +130,20 @@ pub fn burn_plan(target_id: &str, signature: &str) -> Result<BurnPlan, AppError>
                 },
                 fuse("lock", 0x0F),
             ],
-            note: None,
+            note: Some("In the Arduino IDE choose board \"Arduino Mega or Mega 2560\"."),
         }),
-        (_, s) => Err(AppError::new(format!(
-            "This tool cannot burn a bootloader for the chip with signature {s} on the selected board."
-        ))),
+        (_, s) => Err(AppError::new(match chip_name(s) {
+            Some("ATmega8") => "An ATmega8 is only supported on the Uno R3, where the chip sits in a socket. Fit an ATmega328P-PU instead.".to_string(),
+            Some(name @ ("ATmega168" | "ATmega168P")) => format!(
+                "The chip is an {name}. It has only 16 KB flash and this tool has no bootloader for it. Fit an ATmega328P instead."
+            ),
+            Some(name) => format!(
+                "The chip is an {name}, which does not belong on the board chosen in step 1."
+            ),
+            None => format!(
+                "The chip reports signature {s}, which this tool does not know, so nothing will be written to it."
+            ),
+        })),
     }
 }
 
@@ -131,6 +173,8 @@ pub fn blink_for(signature: &str) -> Result<(&'static str, &'static str), AppErr
         SIG_328P => Ok(("blink_uno.hex", "m328p")),
         SIG_ATMEGA8 => Ok(("blink_atmega8.hex", "m8")),
         SIG_2560 => Ok(("blink_mega.hex", "m2560")),
+        SIG_328 => Ok(("blink_uno.hex", "m328")),
+        SIG_328PB => Ok(("blink_uno.hex", "m328pb")),
         _ => Err(AppError::new(
             "The Blink test is not available for this chip.",
         )),
@@ -169,14 +213,14 @@ fn step(
         job,
         None,
         cancel,
-        |l| emit(RepairEvent::Line { text: l.into() }),
+        |o| match o {
+            avrdude::Out::Line(text) => emit(RepairEvent::Line { text }),
+            avrdude::Out::Progress { task, percent } => {
+                emit(RepairEvent::Progress { task, percent })
+            }
+        },
     )?;
-    match ev {
-        AvrdudeEvent::Done {
-            outcome, signature, ..
-        } => Ok((outcome, signature)),
-        _ => Err(AppError::new("The programmer ended without a result.")),
-    }
+    Ok((ev.outcome, ev.signature))
 }
 
 fn stage(emit: &mut dyn FnMut(RepairEvent), text: &str) {
@@ -191,7 +235,7 @@ fn backup_file(dir: &Path, signature: &str) -> PathBuf {
     dir.join(format!("backup_{signature}_{secs}.hex"))
 }
 
-/// Saves the current flash contents. Failure is not fatal: a dead chip has nothing to save.
+/// Saves the current flash contents. Returns the file, or the outcome that stopped it.
 fn backup(
     tools: &Tools,
     base: &JobSpec,
@@ -199,7 +243,7 @@ fn backup(
     signature: &str,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(RepairEvent),
-) -> Result<Option<PathBuf>, AppError> {
+) -> Result<Result<PathBuf, Outcome>, AppError> {
     std::fs::create_dir_all(dir)?;
     let file = backup_file(dir, signature);
     stage(emit, "Saving a backup of the current chip contents...");
@@ -208,11 +252,40 @@ fn backup(
     job.extra_args = vec!["-U".into(), format!("flash:r:{}:i", file.to_string_lossy())];
     let (outcome, _) = step(tools, &job, cancel, emit)?;
     if outcome == Outcome::Ok && file.is_file() {
-        Ok(Some(file))
+        Ok(Ok(file))
     } else {
         let _ = std::fs::remove_file(&file);
-        Ok(None)
+        Ok(Err(if outcome == Outcome::Ok {
+            Outcome::Failed
+        } else {
+            outcome
+        }))
     }
+}
+
+/// Result returned when the requested backup could not be made: nothing was written.
+fn backup_failed(outcome: Outcome) -> RepairResult {
+    if outcome == Outcome::Cancelled {
+        return result(
+            false,
+            outcome,
+            "Cancelled",
+            "The backup was stopped. Nothing was changed on the chip.",
+            &[],
+            None,
+        );
+    }
+    result(
+        false,
+        outcome,
+        "Backup could not be saved",
+        "The current contents could not be read, so nothing was written to the chip.",
+        &[
+            "Check the connection and try again.",
+            "If the old program is not needed, untick \"Save a backup\" and try again.",
+        ],
+        None,
+    )
 }
 
 pub struct BurnRequest<'a> {
@@ -269,14 +342,17 @@ pub fn burn(
 
     let mut saved = None;
     if let Some(dir) = req.backup_dir {
-        saved = backup(
+        match backup(
             tools,
             &isp(vec![], false),
             dir,
             req.expected_signature,
             cancel,
             emit,
-        )?;
+        )? {
+            Ok(f) => saved = Some(f),
+            Err(o) => return Ok(backup_failed(o)),
+        }
     }
 
     stage(
@@ -380,7 +456,10 @@ pub fn upload_blink(
     }
     let mut saved = None;
     if let Some(dir) = req.backup_dir {
-        saved = backup(tools, &job(vec![], false), dir, req.signature, cancel, emit)?;
+        match backup(tools, &job(vec![], false), dir, req.signature, cancel, emit)? {
+            Ok(f) => saved = Some(f),
+            Err(o) => return Ok(backup_failed(o)),
+        }
     }
     stage(emit, "Uploading the Blink test...");
     let ops = vec![Operation::WriteFlash { file: file.into() }];
@@ -394,7 +473,10 @@ pub fn upload_blink(
             &format!(
                 "The {chip} accepted the program. The LED on pin 13 (marked L) should now blink once a second."
             ),
-            &["If the LED does not blink, run the board check again."],
+            &[
+                "If the L LED does not blink, its LED may be damaged: connect an external LED with a 220 ohm resistor between pin 13 (long leg) and GND. If that LED blinks, the board works.",
+                "If neither blinks, run the board check again.",
+            ],
             saved.as_deref(),
         ),
         Outcome::Cancelled => result(
@@ -413,6 +495,102 @@ pub fn upload_blink(
             &["Unplug and re-plug the board, close other programs using it, and try again."],
             saved.as_deref(),
         ),
+    })
+}
+
+/// Loads the ISP programmer sketch onto the healthy board, through its own bootloader only.
+/// The healthy board's bootloader and fuses are never touched (the bootloader cannot write them),
+/// and nothing is written unless the board first proves to be an ATmega328P with a bootloader.
+pub fn load_isp_programmer(
+    tools: &Tools,
+    port: &str,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let job = |ops: Vec<Operation>, dry: bool| JobSpec {
+        programmer: "arduino".into(),
+        part: "m328p".into(),
+        port: Some(port.into()),
+        baud: Some(115200),
+        operations: ops,
+        no_erase: true,
+        dry_run: dry,
+        ..Default::default()
+    };
+    stage(emit, "Checking that this is a healthy Uno...");
+    let (outcome, sig) = step(tools, &job(vec![], true), cancel, emit)?;
+    if outcome == Outcome::Cancelled {
+        return Ok(result(
+            false,
+            outcome,
+            "Cancelled",
+            "Nothing was changed.",
+            &[],
+            None,
+        ));
+    }
+    if outcome == Outcome::PortError {
+        return Ok(result(
+            false,
+            outcome,
+            "The port is busy",
+            "The board's port could not be opened. Nothing was changed.",
+            &[
+                "Close the Arduino IDE, Serial Monitor and other programs using the board, then try again.",
+            ],
+            None,
+        ));
+    }
+    if sig.as_deref() != Some(SIG_328P) {
+        return Ok(result(
+            false,
+            outcome,
+            "This board cannot be the programmer",
+            "The board on this port did not answer as a healthy Uno (ATmega328P with its bootloader). Nothing was changed.",
+            &[
+                "Choose the port of the healthy Uno R3. The faulty board must not be plugged in now.",
+                "Check the healthy board on the Diagnose tab: it must show \"Board is healthy\" with an ATmega328P.",
+            ],
+            None,
+        ));
+    }
+    stage(emit, "Loading the ISP programmer onto the healthy board...");
+    let ops = vec![Operation::WriteFlash {
+        file: "arduinoisp_uno.hex".into(),
+    }];
+    let (outcome, _) = step(tools, &job(ops, false), cancel, emit)?;
+    if outcome != Outcome::Ok {
+        return Ok(result(
+            false,
+            outcome,
+            "Loading failed",
+            "The healthy board did not accept the ISP programmer. Its bootloader is not affected, so it is safe to try again.",
+            &["Unplug the healthy board, plug it in again and try again."],
+            None,
+        ));
+    }
+    stage(emit, "Checking the ISP programmer...");
+    let ready = crate::isp::programmer_ready(tools, port, cancel, |l| {
+        emit(RepairEvent::Line { text: l.into() })
+    })?;
+    Ok(if ready == Outcome::Ok {
+        result(
+            true,
+            Outcome::Ok,
+            "ISP programmer loaded",
+            "The healthy board is now the programmer. Its own bootloader was not changed, so a normal sketch can be uploaded to it again at any time.",
+            &[],
+            None,
+        )
+    } else {
+        result(
+            false,
+            ready,
+            "The ISP programmer does not answer",
+            "The sketch was uploaded but the programmer did not answer the check.",
+            &["Unplug the healthy board, plug it in again and press \"Check again\"."],
+            None,
+        )
     })
 }
 
@@ -469,11 +647,13 @@ pub fn upload_blink_r4(
 ) -> Result<RepairResult, AppError> {
     let (exe, args) = r4_blink_command(variant, port, firmware, r4_dir)?;
     stage(emit, "Uploading the Blink test to the Uno R4...");
-    let (out, ok) = avrdude::run(&exe, &args, cancel, |l| {
-        emit(RepairEvent::Line { text: l.into() })
+    let (out, exit) = avrdude::run(&exe, &args, cancel, |o| {
+        if let avrdude::Out::Line(text) = o {
+            emit(RepairEvent::Line { text })
+        }
     })?;
-    Ok(match ok {
-        None => result(
+    Ok(match exit {
+        avrdude::Exit::Cancelled => result(
             false,
             Outcome::Cancelled,
             "Cancelled",
@@ -481,15 +661,26 @@ pub fn upload_blink_r4(
             &[],
             None,
         ),
-        Some(true) => result(
+        avrdude::Exit::TimedOut => result(
+            false,
+            Outcome::TimedOut,
+            "The upload took too long",
+            "The upload tool stopped answering and was closed.",
+            &["Unplug the board, plug it in again, press reset twice quickly and try again."],
+            None,
+        ),
+        avrdude::Exit::Success => result(
             true,
             Outcome::Ok,
             "Blink uploaded",
             "The Uno R4 accepted the program. The LED marked L should now blink once a second.",
-            &["Press reset once if the board does not start the program by itself."],
+            &[
+                "Press reset once if the board does not start the program by itself.",
+                "If the L LED does not blink, connect an external LED with a 220 ohm resistor between pin 13 (long leg) and GND. If that LED blinks, the board works and only its L LED is damaged.",
+            ],
             None,
         ),
-        Some(false) => {
+        avrdude::Exit::Failure => {
             let lo = out.to_ascii_lowercase();
             if lo.contains("no dfu capable") {
                 result(
@@ -695,7 +886,7 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        assert_eq!(ok, Some(true));
+        assert_eq!(ok, avrdude::Exit::Success);
         assert!(out.contains("dfu-util"));
         let (out, _) = avrdude::run(
             &dir.join("bossac.exe"),
@@ -737,17 +928,13 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let mut text = String::new();
-        let ev = avrdude::run_job(&e, &c, &f, &job, None, &cancel, |l| text.push_str(l)).unwrap();
+        let ev = avrdude::run_job(&e, &c, &f, &job, None, &cancel, |o| {
+            if let avrdude::Out::Line(l) = o {
+                text.push_str(&l)
+            }
+        })
+        .unwrap();
         assert!(!text.to_lowercase().contains("invalid"), "{text}");
-        assert!(
-            matches!(
-                ev,
-                AvrdudeEvent::Done {
-                    outcome: Outcome::PortError,
-                    ..
-                }
-            ),
-            "{text}"
-        );
+        assert!(ev.outcome == Outcome::PortError, "{text}");
     }
 }

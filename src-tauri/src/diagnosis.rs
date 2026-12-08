@@ -1,7 +1,7 @@
 //! Probes a serial port for a bootloader and turns all findings into advice.
 
 use crate::avrdude::{self, JobSpec, Outcome};
-use crate::devices::{PortInfo, UsbState};
+use crate::devices::{OtherDevice, OtherKind, PortInfo};
 use crate::error::AppError;
 use serde::Serialize;
 use std::path::Path;
@@ -118,14 +118,15 @@ pub fn probe(
             &job,
             None,
             cancel,
-            &mut on_line,
+            |o| {
+                if let avrdude::Out::Line(l) = o {
+                    on_line(&l);
+                }
+            },
         )?;
-        let avrdude::AvrdudeEvent::Done {
+        let avrdude::JobResult {
             outcome, signature, ..
-        } = ev
-        else {
-            continue;
-        };
+        } = ev;
         if outcome == Outcome::Cancelled {
             return Ok(ProbeResult {
                 responded: false,
@@ -194,6 +195,7 @@ pub enum NextAction {
     CheckWiring,
     ReplaceChip,
     BurnBootloader,
+    ChooseBoard,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -216,94 +218,196 @@ fn d(severity: Severity, title: &str, cause: &str, steps: &[&str], next: NextAct
     }
 }
 
-pub fn diagnose(usb: &UsbState, port: Option<&PortInfo>, probe: Option<&ProbeResult>) -> Diagnosis {
-    match usb {
-        UsbState::NoDevice => d(
-            Severity::Error,
-            "No board detected",
-            "Windows sees nothing on USB. The most common cause is a charge-only cable.",
+/// No board at all: Windows sees nothing on USB.
+pub fn diagnose_nothing() -> Diagnosis {
+    d(
+        Severity::Error,
+        "No board detected",
+        "Windows sees nothing on USB. The most common cause is a charge-only cable.",
+        &[
+            "Try a different USB cable, one that is known to transfer data (it works for copying files from a phone).",
+            "Try another USB port, directly on the computer (no hub).",
+            "Look for a lit power LED (ON) on the board. If it is off, check the board for damage or a short.",
+            "If a known-good cable and port show nothing, the USB chip or its connection is faulty. The main chip can still be repaired through the ISP repair tab.",
+        ],
+        NextAction::ChangeCable,
+    )
+}
+
+/// More than one board is connected and none was chosen.
+pub fn diagnose_several(count: usize) -> Diagnosis {
+    d(
+        Severity::Warning,
+        "More than one board is connected",
+        &format!("{count} boards are connected, so the tool will not guess which one to check."),
+        &[
+            "Unplug every board except the one you want to check, then press Diagnose again.",
+            "Or choose the board in the Port list.",
+        ],
+        NextAction::ChooseBoard,
+    )
+}
+
+/// The board the user chose has gone.
+pub fn diagnose_missing(key: &str) -> Diagnosis {
+    let name = if key.starts_with("usb:") {
+        "The selected board"
+    } else {
+        key
+    };
+    d(
+        Severity::Warning,
+        "The selected board is no longer connected",
+        &format!("{name} is not present any more."),
+        &[
+            "Check that the board is still plugged in.",
+            "Press Refresh, choose the board again (or Automatic) and run the check.",
+        ],
+        NextAction::ChooseBoard,
+    )
+}
+
+/// A board Windows sees that has no usable serial port.
+pub fn diagnose_other(dev: &OtherDevice) -> Diagnosis {
+    match dev.kind {
+        OtherKind::R4MinimaBootloader if dev.problem != 0 => d(
+            Severity::Warning,
+            "Uno R4 Minima in bootloader mode, driver missing",
+            "The board is in bootloader mode, but Windows has no driver for this mode, so nothing can be uploaded yet.",
             &[
-                "Try a different USB cable, one that is known to transfer data.",
-                "Try another USB port, directly on the computer (no hub).",
-                "Look for a lit power LED on the board. If it is off, check the board for damage or a short.",
-                "If a known-good cable and port show nothing, the USB chip or its connection is faulty. The main chip can still be repaired through the ISP method.",
+                "Install the Arduino IDE 2 (it installs the Uno R4 drivers), or the \"Arduino UNO R4 Boards\" package in an IDE that is already installed.",
+                "Unplug the board, plug it in again, press reset twice quickly, then run the check again.",
             ],
-            NextAction::ChangeCable,
+            NextAction::None,
         ),
-        UsbState::DescriptorFailed { .. } => d(
+        OtherKind::R4MinimaBootloader => diagnose_r4(
+            None,
+            &R4Info {
+                variant: "minima".into(),
+                bootloader_mode: true,
+            },
+        ),
+        OtherKind::UsbChipDfu => d(
+            Severity::Error,
+            "The USB chip has lost its program",
+            "Windows sees the board's USB chip (ATmega16U2) in its factory update mode (DFU) instead of a serial port. Its firmware is erased or it was put into update mode, so the computer cannot talk to the main chip.",
+            &[
+                "Unplug the board for 10 seconds and plug it in again. If a jumper wire or a short touches the two small pads near the USB socket, remove it.",
+                "If the board still shows up in update mode, the USB chip's firmware must be reloaded with Atmel FLIP or dfu-programmer. This tool does not do that.",
+                "The main chip (ATmega328P or ATmega2560) is not affected. It can still be checked and repaired with the ISP repair tab, and the board can still be programmed through ISP.",
+            ],
+            NextAction::IspRepair,
+        ),
+        OtherKind::DriverProblem => d(
+            Severity::Warning,
+            "Driver missing for the board's USB chip",
+            &format!(
+                "Windows sees \"{}\" but has no working driver for it, so no COM port appears.",
+                if dev.name.is_empty() {
+                    "a USB-serial device"
+                } else {
+                    &dev.name
+                }
+            ),
+            &[
+                "Clone boards use a CH340 chip: install the CH340/CH341 driver from the chip maker WCH (wch-ic.com, file CH341SER.EXE).",
+                "Boards with an FTDI chip need the FTDI VCP driver (ftdichip.com); CP210x boards need the Silicon Labs driver.",
+                "After installing, unplug the board, plug it in again and run the check.",
+            ],
+            NextAction::None,
+        ),
+        OtherKind::DescriptorFailed => d(
             Severity::Error,
             "USB device could not be identified",
             "Windows reports \"Device Descriptor Request Failed\". The board's USB chip or its data lines are not working.",
             &[
                 "Try another cable and another USB port to rule them out.",
                 "Check the USB chip area for solder bridges, heat damage or a loose part.",
-                "If the fault remains, the USB side is damaged. The main chip can still be programmed through the ISP method using a healthy board.",
+                "If the fault remains, the USB side is damaged. The main chip can still be programmed through the ISP repair tab using a healthy board.",
             ],
             NextAction::IspRepair,
         ),
-        UsbState::Ports { .. } => {
-            let name = port.map(|p| p.port.as_str()).unwrap_or("the port");
-            let Some(p) = probe else {
-                return d(
-                    Severity::Info,
-                    "Port found",
-                    &format!("{name} is present. Bootloader check was not run."),
-                    &["Run the check again to test the bootloader."],
-                    NextAction::None,
-                );
-            };
-            if p.responded {
-                let chip = p.chip.clone().unwrap_or_else(|| "an AVR chip".into());
-                let sig = p.signature.clone().unwrap_or_default();
-                let mut steps =
-                    vec!["Upload the Blink test to confirm the board runs a sketch.".to_string()];
-                if p.chip.as_deref() == Some("ATmega8") {
-                    steps.push("This board has an ATmega8, not an ATmega328P: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11. Many sketches will not fit.".into());
-                }
-                return Diagnosis {
-                    severity: Severity::Ok,
-                    title: "Board is healthy".into(),
-                    cause: format!(
-                        "The bootloader on {name} answered. Chip: {chip} (signature {sig})."
-                    ),
-                    steps,
-                    next: NextAction::UploadTest,
-                };
-            }
-            match p.outcome {
-                Outcome::PortError => d(
-                    Severity::Warning,
-                    "Port is busy or unavailable",
-                    &format!("{name} could not be opened."),
-                    &[
-                        "Close the Arduino IDE, Serial Monitor and any other program using the board.",
-                        "Unplug the board, plug it in again and re-run the check.",
-                    ],
-                    NextAction::CloseOtherPrograms,
-                ),
-                Outcome::Cancelled => d(
-                    Severity::Info,
-                    "Check cancelled",
-                    "The bootloader check was stopped.",
-                    &["Run the check again when ready."],
-                    NextAction::None,
-                ),
-                _ => d(
-                    Severity::Error,
-                    "Board is detected but the main chip does not answer",
-                    &format!(
-                        "{name} exists, so the USB side works, but no bootloader replied. The main chip is dead or has no bootloader."
-                    ),
-                    &[
-                        "Burn the bootloader with a healthy board used as an ISP programmer. The guided repair walks you through the wiring.",
-                        "If the chip then reads as 0x000000 or does not respond at all, it has failed. On an Uno R3 with a removable (DIP) chip it can be replaced.",
-                    ],
-                    NextAction::IspRepair,
-                ),
-            }
-        }
     }
 }
+
+pub fn diagnose(port: &PortInfo, probe: Option<&ProbeResult>) -> Diagnosis {
+    let name = port.port.as_str();
+    let Some(p) = probe else {
+        return d(
+            Severity::Info,
+            "Port found",
+            &format!("{name} is present. Bootloader check was not run."),
+            &["Run the check again to test the bootloader."],
+            NextAction::None,
+        );
+    };
+    if p.responded {
+        let chip = p.chip.clone().unwrap_or_else(|| "an AVR chip".into());
+        let sig = p.signature.clone().unwrap_or_default();
+        let mut steps = vec![if p.blink_supported {
+            "Upload the Blink test to confirm the board runs a sketch.".to_string()
+        } else {
+            "The Blink test is not available for this chip, but the bootloader works.".to_string()
+        }];
+        if p.chip.as_deref() == Some("ATmega8") {
+            steps.push(ATMEGA8_LIMITS.into());
+        }
+        return Diagnosis {
+            severity: Severity::Ok,
+            title: "Board is healthy".into(),
+            cause: format!("The bootloader on {name} answered. Chip: {chip} (signature {sig})."),
+            steps,
+            next: if p.blink_supported {
+                NextAction::UploadTest
+            } else {
+                NextAction::None
+            },
+        };
+    }
+    match p.outcome {
+        Outcome::PortError => d(
+            Severity::Warning,
+            "Port is busy or unavailable",
+            &format!("{name} could not be opened."),
+            &[
+                "Close the Arduino IDE, Serial Monitor and any other program using the board.",
+                "Unplug the board, plug it in again and re-run the check.",
+            ],
+            NextAction::CloseOtherPrograms,
+        ),
+        Outcome::Cancelled => d(
+            Severity::Info,
+            "Check cancelled",
+            "The bootloader check was stopped.",
+            &["Run the check again when ready."],
+            NextAction::None,
+        ),
+        Outcome::TimedOut => d(
+            Severity::Warning,
+            "The check took too long",
+            &format!("The programmer tool stopped answering while talking to {name}."),
+            &[
+                "Unplug the board, plug it in again and re-run the check.",
+                "If it happens again, try another USB port.",
+            ],
+            NextAction::None,
+        ),
+        _ => d(
+            Severity::Error,
+            "Board is detected but the main chip does not answer",
+            &format!(
+                "{name} exists, so the USB side works, but no bootloader replied. The main chip is dead or has no bootloader."
+            ),
+            &[
+                "Burn the bootloader with a healthy board used as an ISP programmer. The ISP repair tab walks you through the wiring.",
+                "If the chip then reads as 0x000000 or does not respond at all, it has failed. On an Uno R3 with a removable (DIP) chip it can be replaced.",
+            ],
+            NextAction::IspRepair,
+        ),
+    }
+}
+
+pub const ATMEGA8_LIMITS: &str = "This board has an ATmega8, not an ATmega328P: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11. Many sketches will not fit. In the Arduino IDE install MiniCore and choose board \"ATmega8\", 16 MHz external, 115200 baud; the \"Arduino Uno\" setting is refused because the chip is different.";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -329,13 +433,14 @@ pub fn r4_info(board_guess: &str) -> Option<R4Info> {
 }
 
 /// The Uno R4 has no AVR chip, so it is judged by what Windows sees.
-pub fn diagnose_r4(port: &str, info: &R4Info) -> Diagnosis {
+pub fn diagnose_r4(port: Option<&str>, info: &R4Info) -> Diagnosis {
+    let port = port.unwrap_or("The board");
     if info.bootloader_mode {
         return d(
             Severity::Ok,
             "Uno R4 is in bootloader mode",
             &format!(
-                "{port} is present and the built-in bootloader answers. The USB side and the bootloader work; the board is waiting for a program."
+                "{port} is in bootloader mode. The USB side and the bootloader work; the board is waiting for a program."
             ),
             &["Upload the Blink test to restore a working program."],
             NextAction::UploadTest,
@@ -348,7 +453,7 @@ pub fn diagnose_r4(port: &str, info: &R4Info) -> Diagnosis {
             "{port} is present and the board is running a program. The Uno R4 has no AVR chip, so the bootloader check used for other boards does not apply."
         ),
         &[
-            "If uploads fail or the program misbehaves, press the reset button twice quickly. The L LED pulses and the board enters bootloader mode.",
+            "If uploads fail or the program misbehaves, press the reset button twice quickly. The L LED pulses and the board enters bootloader mode (the Minima then has no COM port; that is normal).",
             "Then run the check again and upload the Blink test.",
             "If the board never shows up, or never enters bootloader mode, its USB side or main chip is damaged. The Uno R4 cannot be repaired with the ISP method.",
         ],
@@ -367,6 +472,7 @@ mod tests {
             vid: Some(0x2341),
             pid: Some(0x43),
             board_guess: Some("Arduino Uno R3".into()),
+            usb: true,
         }
     }
 
@@ -383,59 +489,80 @@ mod tests {
         }
     }
 
+    fn other(kind: OtherKind, problem: u32) -> OtherDevice {
+        OtherDevice {
+            key: "usb:x:0".into(),
+            kind,
+            name: "x".into(),
+            vid: None,
+            pid: None,
+            problem,
+        }
+    }
+
     #[test]
     fn no_device_advises_cable() {
-        let r = diagnose(&UsbState::NoDevice, None, None);
+        let r = diagnose_nothing();
         assert_eq!(r.next, NextAction::ChangeCable);
         assert_eq!(r.severity, Severity::Error);
     }
 
     #[test]
-    fn descriptor_failure_offers_isp() {
-        let r = diagnose(&UsbState::DescriptorFailed { name: "x".into() }, None, None);
-        assert_eq!(r.next, NextAction::IspRepair);
+    fn other_devices_get_their_own_advice() {
+        assert_eq!(
+            diagnose_other(&other(OtherKind::DescriptorFailed, 43)).next,
+            NextAction::IspRepair
+        );
+        assert_eq!(
+            diagnose_other(&other(OtherKind::UsbChipDfu, 28)).next,
+            NextAction::IspRepair
+        );
+        let drv = diagnose_other(&other(OtherKind::DriverProblem, 28));
+        assert!(drv.steps.iter().any(|s| s.contains("CH340")));
+        assert_eq!(
+            diagnose_other(&other(OtherKind::R4MinimaBootloader, 0)).next,
+            NextAction::UploadTest
+        );
+        assert_eq!(
+            diagnose_other(&other(OtherKind::R4MinimaBootloader, 28)).next,
+            NextAction::None
+        );
+    }
+
+    #[test]
+    fn several_boards_are_never_guessed() {
+        assert_eq!(diagnose_several(2).next, NextAction::ChooseBoard);
+        assert_eq!(diagnose_missing("COM9").next, NextAction::ChooseBoard);
     }
 
     #[test]
     fn healthy_board() {
-        let usb = UsbState::Ports {
-            ports: vec![port()],
-        };
         let p = probe_result(true, Outcome::Ok, Some("ATmega328P"));
-        let r = diagnose(&usb, Some(&port()), Some(&p));
+        let r = diagnose(&port(), Some(&p));
         assert_eq!(r.severity, Severity::Ok);
+        assert_eq!(r.next, NextAction::UploadTest);
         assert!(r.cause.contains("ATmega328P"));
     }
 
     #[test]
     fn atmega8_gets_limits_warning() {
-        let usb = UsbState::Ports {
-            ports: vec![port()],
-        };
         let mut p = probe_result(true, Outcome::Ok, Some("ATmega8"));
         p.signature = Some("1E9307".into());
-        let r = diagnose(&usb, Some(&port()), Some(&p));
+        let r = diagnose(&port(), Some(&p));
         assert!(r.steps.iter().any(|s| s.contains("8 KB flash")));
     }
 
     #[test]
     fn silent_chip_goes_to_isp() {
-        let usb = UsbState::Ports {
-            ports: vec![port()],
-        };
         let p = probe_result(false, Outcome::NotInSync, None);
-        let r = diagnose(&usb, Some(&port()), Some(&p));
-        assert_eq!(r.next, NextAction::IspRepair);
+        assert_eq!(diagnose(&port(), Some(&p)).next, NextAction::IspRepair);
     }
 
     #[test]
     fn busy_port_is_reported() {
-        let usb = UsbState::Ports {
-            ports: vec![port()],
-        };
         let p = probe_result(false, Outcome::PortError, None);
         assert_eq!(
-            diagnose(&usb, Some(&port()), Some(&p)).next,
+            diagnose(&port(), Some(&p)).next,
             NextAction::CloseOtherPrograms
         );
     }
@@ -454,8 +581,8 @@ mod tests {
         assert_eq!((i.variant.as_str(), i.bootloader_mode), ("wifi", true));
         let m = r4_info("Arduino Uno R4 Minima").unwrap();
         assert_eq!((m.variant.as_str(), m.bootloader_mode), ("minima", false));
-        assert_eq!(diagnose_r4("COM4", &i).next, NextAction::UploadTest);
-        assert_eq!(diagnose_r4("COM4", &m).next, NextAction::None);
+        assert_eq!(diagnose_r4(Some("COM4"), &i).next, NextAction::UploadTest);
+        assert_eq!(diagnose_r4(Some("COM4"), &m).next, NextAction::None);
     }
 
     #[test]

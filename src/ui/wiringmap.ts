@@ -7,7 +7,6 @@ const SIGNAL_NAME: Record<Wire["signal"], string> = {
   mosi: "MOSI",
   reset: "RESET",
   gnd: "GND",
-  power: "5 V",
 };
 
 function svg<K extends keyof SVGElementTagNameMap>(
@@ -21,13 +20,9 @@ function svg<K extends keyof SVGElementTagNameMap>(
   return e;
 }
 
-export function wiresFor(target: IspTarget, withPower: boolean): Wire[] {
-  return withPower ? [...target.wires, target.powerWire] : target.wires;
-}
-
-/** Vector wiring map: programmer pins on the left, target pins on the right. */
-export function buildWiringMap(target: IspTarget, withPower: boolean): SVGSVGElement {
-  const wires = wiresFor(target, withPower);
+/** Vector wiring map: programmer pins on the left, target pins on the right. Never a power wire. */
+export function buildWiringMap(target: IspTarget): SVGSVGElement {
+  const wires = target.wires;
   const rowH = 46;
   const top = 76;
   const height = top + wires.length * rowH + 14;
@@ -42,7 +37,7 @@ export function buildWiringMap(target: IspTarget, withPower: boolean): SVGSVGEle
     root.append(svg("text", { x: x + 100, y: 36, class: "wm-title", "text-anchor": "middle" }, title));
     root.append(svg("text", { x: x + 100, y: 56, class: "wm-sub", "text-anchor": "middle" }, sub));
   };
-  box(20, "Programmer", "healthy board");
+  box(20, "Programmer", "healthy Uno R3");
   box(540, "Target", target.name.replace(/ \(.*\)$/, ""));
   wires.forEach((w, i) => {
     const y = top + 18 + i * rowH;
@@ -56,11 +51,12 @@ export function buildWiringMap(target: IspTarget, withPower: boolean): SVGSVGEle
   return root;
 }
 
-export function wiringText(target: IspTarget, withPower: boolean): string {
+export function wiringText(target: IspTarget): string {
   return [
     `Wiring for ${target.name}:`,
-    ...wiresFor(target, withPower).map(
+    ...target.wires.map(
       (w) => `Programmer ${w.programmerPin}  ->  Target ${w.targetPin}  (${SIGNAL_NAME[w.signal]})`,
     ),
+    "No 5V, 3.3V or VIN wire. Each board is powered by its own USB cable.",
   ].join("\n");
 }

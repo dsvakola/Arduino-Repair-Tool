@@ -12,26 +12,26 @@ export interface PortInfo {
   vid: number | null;
   pid: number | null;
   boardGuess: string | null;
+  /** USB serial port of a board. Built-in and Bluetooth ports are never chosen automatically. */
+  usb: boolean;
 }
 
-export type UsbState =
-  | { kind: "noDevice" }
-  | { kind: "descriptorFailed"; name: string }
-  | { kind: "ports"; ports: PortInfo[] };
+export type OtherKind = "r4MinimaBootloader" | "usbChipDfu" | "driverProblem" | "descriptorFailed";
 
-export type Operation =
-  | { kind: "writeFuse"; name: "lfuse" | "hfuse" | "efuse" | "lock"; value: number }
-  | { kind: "writeFlash"; file: string }
-  | { kind: "erase" };
+/** A board Windows sees that offers no usable serial port. */
+export interface OtherDevice {
+  key: string;
+  kind: OtherKind;
+  name: string;
+  vid: number | null;
+  pid: number | null;
+  problem: number;
+}
 
-export interface JobSpec {
-  programmer: string;
-  part: string;
-  port?: string;
-  baud?: number;
-  operations?: Operation[];
-  noErase?: boolean;
-  dryRun?: boolean;
+/** Everything relevant Windows sees; both lists empty means no board at all. */
+export interface UsbState {
+  ports: PortInfo[];
+  others: OtherDevice[];
 }
 
 export type Outcome =
@@ -43,25 +43,12 @@ export type Outcome =
   | "signatureFF"
   | "signatureMismatch"
   | "cancelled"
+  | "timedOut"
   | "failed";
-
-export type AvrdudeEvent =
-  | { event: "line"; text: string }
-  | { event: "done"; success: boolean; outcome: Outcome; signature: string | null };
 
 export const appInfo = (): Promise<AppInfo> => invoke<AppInfo>("app_info");
 
 export const detectUsbState = (): Promise<UsbState> => invoke<UsbState>("detect_usb_state");
-
-export function runAvrdude(
-  job: JobSpec,
-  onEvent: (e: AvrdudeEvent) => void,
-  expectedSignature?: string,
-): Promise<void> {
-  const channel = new Channel<AvrdudeEvent>();
-  channel.onmessage = onEvent;
-  return invoke<void>("run_avrdude", { job, expectedSignature, onEvent: channel });
-}
 
 export const cancelAvrdude = (): Promise<void> => invoke<void>("cancel_avrdude");
 
@@ -85,7 +72,8 @@ export type NextAction =
   | "closeOtherPrograms"
   | "checkWiring"
   | "replaceChip"
-  | "burnBootloader";
+  | "burnBootloader"
+  | "chooseBoard";
 
 export interface Diagnosis {
   severity: Severity;
@@ -103,6 +91,7 @@ export interface R4Info {
 export interface DiagReport {
   usb: UsbState;
   port: PortInfo | null;
+  device: OtherDevice | null;
   probe: ProbeResult | null;
   r4: R4Info | null;
   diagnosis: Diagnosis;
@@ -113,14 +102,20 @@ export type DiagEvent =
   | { event: "line"; text: string }
   | { event: "done"; report: DiagReport };
 
-export function runDiagnosis(port: string | null, onEvent: (e: DiagEvent) => void): Promise<void> {
+/** Checks one board. `port` is a COM port or an OtherDevice key; null means the only board present.
+ *  `exclude` is a port never chosen automatically (the programmer board). */
+export function runDiagnosis(
+  port: string | null,
+  exclude: string | null,
+  onEvent: (e: DiagEvent) => void,
+): Promise<void> {
   const channel = new Channel<DiagEvent>();
   channel.onmessage = onEvent;
-  return invoke<void>("run_diagnosis", { port, onEvent: channel });
+  return invoke<void>("run_diagnosis", { port, exclude, onEvent: channel });
 }
 
 export interface Wire {
-  signal: "sck" | "miso" | "mosi" | "reset" | "gnd" | "power";
+  signal: "sck" | "miso" | "mosi" | "reset" | "gnd";
   programmerPin: string;
   targetPin: string;
 }
@@ -130,7 +125,6 @@ export interface IspTarget {
   name: string;
   part: string;
   wires: Wire[];
-  powerWire: Wire;
   notes: string[];
   chipReplaceable: boolean;
   burnSupported: boolean;
@@ -158,16 +152,6 @@ export function runIspTest(
   return invoke<void>("run_isp_test", { targetId, port, onEvent: channel });
 }
 
-/** Job that loads the ISP programmer sketch onto a healthy Uno-style board. */
-export const ispProgrammerJob = (port: string): JobSpec => ({
-  programmer: "arduino",
-  part: "m328p",
-  port,
-  baud: 115200,
-  operations: [{ kind: "writeFlash", file: "arduinoisp_uno.hex" }],
-  noErase: true,
-});
-
 export interface RepairResult {
   success: boolean;
   outcome: Outcome;
@@ -180,7 +164,21 @@ export interface RepairResult {
 export type RepairEvent =
   | { event: "stage"; text: string }
   | { event: "line"; text: string }
+  | { event: "progress"; task: string; percent: number }
   | { event: "done"; result: RepairResult };
+
+/** Loads the ISP programmer sketch onto the healthy board through its own bootloader only. */
+export function loadIspProgrammer(port: string, onEvent: (e: RepairEvent) => void): Promise<void> {
+  const channel = new Channel<RepairEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("load_isp_programmer", { port, onEvent: channel });
+}
+
+/** Read-only check that the board on `port` runs the ISP programmer ("ok" when it does). */
+export const checkIspProgrammer = (port: string): Promise<Outcome> =>
+  invoke<Outcome>("check_isp_programmer", { port });
+
+export const openBackupsFolder = (): Promise<void> => invoke<void>("open_backups_folder");
 
 export const getBurnPlan = (targetId: string, signature: string): Promise<string[]> =>
   invoke<string[]>("get_burn_plan", { targetId, signature });

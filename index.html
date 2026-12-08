@@ -22,8 +22,8 @@
 
       <section class="toolbar" aria-label="Diagnosis controls">
         <label for="port">Port</label>
-        <select id="port" data-status="Choose the serial port of the board, or leave on Automatic.">
-          <option value="">Automatic</option>
+        <select id="port" data-status="Choose the board to check, or leave on Automatic when only one board is connected.">
+          <option value="">Automatic (the only board connected)</option>
         </select>
         <button id="refresh" type="button" data-status="Look for connected boards again.">Refresh</button>
         <button id="diagnose" type="button" class="primary" data-status="Check the USB connection and ask the board's bootloader.">Diagnose board</button>

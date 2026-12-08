@@ -1,6 +1,6 @@
 //! Guided ISP repair: wiring data for each supported target board and the connection test.
 
-use crate::avrdude::{self, AvrdudeEvent, JobSpec, Outcome};
+use crate::avrdude::{self, JobResult, JobSpec, Outcome};
 use crate::diagnosis::{Diagnosis, NextAction, Severity, Tools, chip_name};
 use crate::error::AppError;
 use serde::Serialize;
@@ -13,7 +13,7 @@ pub const ISP_PROGRAMMER: &str = "stk500v1";
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Wire {
-    /// One of: sck, miso, mosi, reset, gnd, power.
+    /// One of: sck, miso, mosi, reset, gnd.
     pub signal: String,
     pub programmer_pin: String,
     pub target_pin: String,
@@ -26,8 +26,6 @@ pub struct IspTarget {
     pub name: String,
     pub part: String,
     pub wires: Vec<Wire>,
-    /// Optional 5 V wire, only when the target has no USB cable of its own.
-    pub power_wire: Wire,
     pub notes: Vec<String>,
     /// Chip replacement is only advised for a socketed (DIP) chip.
     pub chip_replaceable: bool,
@@ -41,10 +39,6 @@ fn w(signal: &str, programmer: &str, target: &str) -> Wire {
         programmer_pin: programmer.into(),
         target_pin: target.into(),
     }
-}
-
-fn power() -> Wire {
-    w("power", "5V", "5V")
 }
 
 fn std_wires(reset_label: &str) -> Vec<Wire> {
@@ -64,7 +58,6 @@ pub fn targets() -> Vec<IspTarget> {
             name: "Arduino Uno R3 (removable DIP chip)".into(),
             part: "m328p".into(),
             wires: std_wires("RESET"),
-            power_wire: power(),
             notes: vec![
                 "The 6-pin ICSP header next to the main chip can be used instead of D13, D12 and D11 (SCK, MISO and MOSI).".into(),
             ],
@@ -76,7 +69,6 @@ pub fn targets() -> Vec<IspTarget> {
             name: "Arduino Uno (SMD chip)".into(),
             part: "m328p".into(),
             wires: std_wires("RES"),
-            power_wire: power(),
             notes: vec![
                 "On this board the reset pin is labelled RES.".into(),
                 "The SMD chip is not a simple swap, so chip replacement is not advised.".into(),
@@ -89,7 +81,6 @@ pub fn targets() -> Vec<IspTarget> {
             name: "Arduino Nano".into(),
             part: "m328p".into(),
             wires: std_wires("RST"),
-            power_wire: power(),
             notes: vec![
                 "Use the header pins on the Nano. The reset pin is labelled RST.".into(),
                 "The Nano's chip is soldered, so chip replacement is not advised.".into(),
@@ -108,7 +99,6 @@ pub fn targets() -> Vec<IspTarget> {
                 w("reset", "D10", "RESET"),
                 w("gnd", "GND", "GND"),
             ],
-            power_wire: power(),
             notes: vec![
                 "The 6-pin ICSP header near the USB socket carries the same signals.".into(),
             ],
@@ -132,34 +122,58 @@ fn d(severity: Severity, title: &str, cause: &str, steps: &[&str], next: NextAct
     }
 }
 
+/// The target board that fits a chip, when the chip does not fit the chosen board.
+fn board_for_chip(sig: &str) -> Option<&'static str> {
+    match sig {
+        "1E9801" => Some("Arduino Mega 2560"),
+        "1E950F" | "1E9514" | "1E9516" => Some("an Uno or Nano"),
+        _ => None,
+    }
+}
+
 /// Explains the result of reading the target's signature through the programmer board.
 pub fn interpret(target: &IspTarget, outcome: &Outcome, signature: Option<&str>) -> Diagnosis {
     let live = signature.filter(|s| *s != "000000" && *s != "FFFFFF");
     if let Some(sig) = live {
-        let chip = chip_name(sig).unwrap_or("an AVR chip");
-        let mut steps = vec![
-            "The wiring is correct and the chip answers. You can now burn the bootloader."
-                .to_string(),
-        ];
-        if sig == "1E9307" {
-            steps.push("This chip is an ATmega8, not an ATmega328P. The MiniCore ATmega8 bootloader will be used, with its limits: 8 KB flash, 1 KB RAM, PWM only on pins 9, 10 and 11.".into());
-        }
-        if !target.burn_supported {
-            steps = vec![
-                "The wiring is correct and the chip answers.".to_string(),
-                "Burning the bootloader for this board is not available in this version of the tool.".into(),
+        let chip = chip_name(sig).unwrap_or("an unknown chip");
+        let cause = format!("The chip reports {chip} (signature {sig}).");
+        let plan = crate::repair::burn_plan(&target.id, sig);
+        if let Ok(plan) = plan {
+            let mut steps = vec![
+                "The wiring is correct and the chip answers. You can now burn the bootloader."
+                    .to_string(),
             ];
+            if let Some(n) = plan.note {
+                steps.push(n.into());
+            }
+            return Diagnosis {
+                severity: Severity::Ok,
+                title: "Target chip found".into(),
+                cause,
+                steps,
+                next: NextAction::BurnBootloader,
+            };
+        }
+        let mut steps = vec!["The wiring is correct and the chip answers.".to_string()];
+        let fits_other = board_for_chip(sig).filter(|_| {
+            !matches!(
+                (target.part.as_str(), sig),
+                ("m328p", "1E950F" | "1E9514" | "1E9516") | ("m2560", "1E9801")
+            )
+        });
+        if let Some(board) = fits_other {
+            steps.push(format!(
+                "This chip belongs on {board}, not on the board chosen in step 1. Go back to step 1, choose the right board and test again."
+            ));
+        } else if let Err(e) = crate::repair::burn_plan(&target.id, sig) {
+            steps.push(e.to_string());
         }
         return Diagnosis {
-            severity: Severity::Ok,
-            title: "Target chip found".into(),
-            cause: format!("The chip reports {chip} (signature {sig})."),
+            severity: Severity::Warning,
+            title: "Target chip found, but it cannot be burned here".into(),
+            cause,
             steps,
-            next: if target.burn_supported {
-                NextAction::BurnBootloader
-            } else {
-                NextAction::None
-            },
+            next: NextAction::None,
         };
     }
     match outcome {
@@ -180,21 +194,31 @@ pub fn interpret(target: &IspTarget, outcome: &Outcome, signature: Option<&str>)
             &["Run the test again when ready."],
             NextAction::None,
         ),
+        Outcome::TimedOut => d(
+            Severity::Warning,
+            "The test took too long",
+            "The programmer board stopped answering.",
+            &["Unplug the programmer board, plug it in again, then test again."],
+            NextAction::CheckWiring,
+        ),
         Outcome::SignatureZero | Outcome::SignatureFF => {
             let mut steps = vec![
-                "Check every wire again, especially D10 to the target's reset pin and the common GND.",
-                "Make sure the target board is powered: its own USB cable, or the 5 V wire (never both).",
+                "Check every wire again, especially D10 to the target's reset pin and the GND wire.",
+                "Make sure the faulty board is powered by its own USB cable: its power LED (ON) must be lit.",
                 "Keep the wires short and push them firmly into the headers.",
             ];
+            if target.id == "nano" {
+                steps.push("Some cheap Nano clones carry an LGT8F328P chip instead of an ATmega328P. That chip cannot be programmed this way and always reads as nothing.");
+            }
             if target.chip_replaceable {
-                steps.push("If the wiring is correct and it still reads nothing, the chip has failed (heat or a short can do this). On the Uno R3 the chip is removable and can be replaced.");
+                steps.push("If the wiring is correct and it still reads nothing, the chip has failed (heat or a short can do this). On the Uno R3 the chip is removable and can be replaced: see the chip replacement guide below.");
             } else {
-                steps.push("If the wiring is correct and it still reads nothing, the chip has failed. This board's chip is soldered, so replacing the whole board is the practical option.");
+                steps.push("If the wiring is correct and it still reads nothing, the chip has failed. This board's chip is soldered (hot-air rework needed), so replacing the whole board is the practical option.");
             }
             d(
                 Severity::Error,
                 "Target chip does not answer",
-                "The programmer works, but the target chip returned no valid signature.",
+                "The programmer board works, but the target chip returned no valid signature.",
                 &steps,
                 if target.chip_replaceable {
                     NextAction::ReplaceChip
@@ -214,6 +238,55 @@ pub fn interpret(target: &IspTarget, outcome: &Outcome, signature: Option<&str>)
             NextAction::CheckWiring,
         ),
     }
+}
+
+/// Whether the board on `port` runs the ISP programmer sketch. Read-only: nothing is written.
+pub fn programmer_ready(
+    tools: &Tools,
+    port: &str,
+    cancel: &AtomicBool,
+    on_line: impl FnMut(&str),
+) -> Result<Outcome, AppError> {
+    let job = JobSpec {
+        programmer: ISP_PROGRAMMER.into(),
+        part: "m328p".into(),
+        port: Some(port.into()),
+        baud: Some(ISP_BAUD),
+        dry_run: true,
+        force: true,
+        ..Default::default()
+    };
+    let ev = run_lines(tools, &job, cancel, on_line)?;
+    let JobResult {
+        outcome, signature, ..
+    } = ev;
+    // In sync with the ISP sketch: it answers even with no target wired (signature 0 or FF).
+    Ok(match outcome {
+        Outcome::PortError | Outcome::Cancelled | Outcome::TimedOut => outcome,
+        _ if signature.is_some() => Outcome::Ok,
+        _ => Outcome::NotInSync,
+    })
+}
+
+fn run_lines(
+    tools: &Tools,
+    job: &JobSpec,
+    cancel: &AtomicBool,
+    mut on_line: impl FnMut(&str),
+) -> Result<JobResult, AppError> {
+    avrdude::run_job(
+        tools.exe,
+        tools.conf,
+        tools.firmware,
+        job,
+        None,
+        cancel,
+        |o| {
+            if let avrdude::Out::Line(l) = o {
+                on_line(&l);
+            }
+        },
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -243,21 +316,10 @@ pub fn test_target(
         force: true,
         extra_args: vec![],
     };
-    let ev = avrdude::run_job(
-        tools.exe,
-        tools.conf,
-        tools.firmware,
-        &job,
-        None,
-        cancel,
-        on_line,
-    )?;
-    let AvrdudeEvent::Done {
+    let ev = run_lines(tools, &job, cancel, on_line)?;
+    let JobResult {
         outcome, signature, ..
-    } = ev
-    else {
-        return Err(AppError::new("The connection test ended without a result."));
-    };
+    } = ev;
     let diagnosis = interpret(&t, &outcome, signature.as_deref());
     Ok(IspTestResult {
         chip: signature.as_deref().and_then(chip_name).map(str::to_string),
@@ -276,7 +338,10 @@ mod tests {
             for s in ["sck", "miso", "mosi", "reset", "gnd"] {
                 assert!(t.wires.iter().any(|x| x.signal == s), "{} {s}", t.id);
             }
-            assert_eq!(t.power_wire.signal, "power");
+            assert!(
+                t.wires.iter().all(|x| !x.programmer_pin.contains('V')),
+                "no power wire may be listed"
+            );
         }
     }
 
@@ -329,6 +394,20 @@ mod tests {
         assert_eq!(ok.next, NextAction::BurnBootloader);
         let m8 = interpret(&uno, &Outcome::Ok, Some("1E9307"));
         assert!(m8.steps.iter().any(|s| s.contains("ATmega8")));
+        assert_eq!(m8.next, NextAction::BurnBootloader);
+        // ATmega8 is only offered on the Uno R3, where the chip is swapped by hand.
+        assert_eq!(
+            interpret(&nano, &Outcome::Ok, Some("1E9307")).next,
+            NextAction::None
+        );
+        // A Mega chip read while "Uno" was chosen points the student to step 1.
+        let wrong = interpret(&uno, &Outcome::Ok, Some("1E9801"));
+        assert_eq!(wrong.next, NextAction::None);
+        assert!(wrong.steps.iter().any(|s| s.contains("Mega 2560")));
+        assert_eq!(
+            interpret(&uno, &Outcome::Ok, Some("1E9514")).next,
+            NextAction::BurnBootloader
+        );
         assert_eq!(
             interpret(&uno, &Outcome::SignatureZero, Some("000000")).next,
             NextAction::ReplaceChip

@@ -6,7 +6,6 @@ mod error;
 mod isp;
 mod repair;
 
-use avrdude::{AvrdudeEvent, JobSpec};
 use error::AppError;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -78,6 +77,7 @@ enum DiagEvent {
 struct DiagReport {
     usb: devices::UsbState,
     port: Option<devices::PortInfo>,
+    device: Option<devices::OtherDevice>,
     probe: Option<diagnosis::ProbeResult>,
     r4: Option<diagnosis::R4Info>,
     diagnosis: diagnosis::Diagnosis,
@@ -105,6 +105,7 @@ async fn run_diagnosis(
     app: AppHandle,
     state: State<'_, JobState>,
     port: Option<String>,
+    exclude: Option<String>,
     on_event: Channel<DiagEvent>,
 ) -> Result<(), AppError> {
     let exe = resource(&app, "avrdude/avrdude.exe")?;
@@ -119,49 +120,56 @@ async fn run_diagnosis(
         };
         stage("Looking for the board on USB...");
         let usb = devices::detect()?;
-        let chosen = match &usb {
-            devices::UsbState::Ports { ports } => port
-                .as_deref()
-                .and_then(|p| ports.iter().find(|x| x.port == p))
-                .or_else(|| ports.first())
-                .cloned(),
-            _ => None,
+        let mut report = DiagReport {
+            usb: usb.clone(),
+            port: None,
+            device: None,
+            probe: None,
+            r4: None,
+            diagnosis: diagnosis::diagnose_nothing(),
         };
-        let r4 = chosen
-            .as_ref()
-            .and_then(|p| p.board_guess.as_deref())
-            .and_then(diagnosis::r4_info);
-        let probe = match &chosen {
-            Some(p) if r4.is_none() => {
-                let tools = diagnosis::Tools {
-                    exe: &exe,
-                    conf: &conf,
-                    firmware: &fw,
-                };
-                Some(diagnosis::probe(
-                    &tools,
-                    &p.port,
-                    p.board_guess.as_deref(),
-                    &cancel,
-                    stage,
-                    |l| {
-                        let _ = ch.send(DiagEvent::Line { text: l.into() });
-                    },
-                )?)
+        match devices::pick(&usb, port.as_deref(), exclude.as_deref()) {
+            devices::Pick::Nothing => {}
+            devices::Pick::Several(n) => report.diagnosis = diagnosis::diagnose_several(n),
+            devices::Pick::Missing(k) => report.diagnosis = diagnosis::diagnose_missing(&k),
+            devices::Pick::Other(dev) => {
+                if dev.kind == devices::OtherKind::R4MinimaBootloader && dev.problem == 0 {
+                    report.r4 = Some(diagnosis::R4Info {
+                        variant: "minima".into(),
+                        bootloader_mode: true,
+                    });
+                }
+                report.diagnosis = diagnosis::diagnose_other(&dev);
+                report.device = Some(dev);
             }
-            _ => None,
-        };
-        let diagnosis = match (&r4, &chosen) {
-            (Some(info), Some(p)) => diagnosis::diagnose_r4(&p.port, info),
-            _ => diagnosis::diagnose(&usb, chosen.as_ref(), probe.as_ref()),
-        };
-        Ok(DiagReport {
-            usb,
-            port: chosen,
-            probe,
-            r4,
-            diagnosis,
-        })
+            devices::Pick::Port(p) => {
+                let r4 = p.board_guess.as_deref().and_then(diagnosis::r4_info);
+                if let Some(info) = r4 {
+                    report.diagnosis = diagnosis::diagnose_r4(Some(&p.port), &info);
+                    report.r4 = Some(info);
+                } else {
+                    let tools = diagnosis::Tools {
+                        exe: &exe,
+                        conf: &conf,
+                        firmware: &fw,
+                    };
+                    let probe = diagnosis::probe(
+                        &tools,
+                        &p.port,
+                        p.board_guess.as_deref(),
+                        &cancel,
+                        stage,
+                        |l| {
+                            let _ = ch.send(DiagEvent::Line { text: l.into() });
+                        },
+                    )?;
+                    report.diagnosis = diagnosis::diagnose(&p, Some(&probe));
+                    report.probe = Some(probe);
+                }
+                report.port = Some(p);
+            }
+        }
+        Ok(report)
     })
     .await
     .map_err(|e| AppError::new(format!("Diagnosis stopped unexpectedly: {e}")))??;
@@ -335,12 +343,11 @@ async fn run_blink_r4(
 }
 
 #[tauri::command]
-async fn run_avrdude(
+async fn load_isp_programmer(
     app: AppHandle,
     state: State<'_, JobState>,
-    job: JobSpec,
-    expected_signature: Option<String>,
-    on_event: Channel<AvrdudeEvent>,
+    port: String,
+    on_event: Channel<repair::RepairEvent>,
 ) -> Result<(), AppError> {
     let exe = resource(&app, "avrdude/avrdude.exe")?;
     let conf = resource(&app, "avrdude/avrdude.conf")?;
@@ -349,25 +356,54 @@ async fn run_avrdude(
     let cancel = state.cancel.clone();
     let ch = on_event.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        avrdude::run_job(
-            &exe,
-            &conf,
-            &fw,
-            &job,
-            expected_signature.as_deref(),
-            &cancel,
-            |l| {
-                let _ = ch.send(AvrdudeEvent::Line {
-                    text: l.to_string(),
-                });
-            },
-        )
+        let tools = diagnosis::Tools {
+            exe: &exe,
+            conf: &conf,
+            firmware: &fw,
+        };
+        repair::load_isp_programmer(&tools, &port, &cancel, &mut |e| {
+            let _ = ch.send(e);
+        })
     })
-    .await;
-    let done =
-        result.map_err(|e| AppError::new(format!("Operation stopped unexpectedly: {e}")))??;
-    let _ = on_event.send(done);
+    .await
+    .map_err(|e| AppError::new(format!("Loading stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(repair::RepairEvent::Done { result });
     Ok(())
+}
+
+/// Read-only check that the board on `port` runs the ISP programmer sketch.
+#[tauri::command]
+async fn check_isp_programmer(
+    app: AppHandle,
+    state: State<'_, JobState>,
+    port: String,
+) -> Result<avrdude::Outcome, AppError> {
+    let exe = resource(&app, "avrdude/avrdude.exe")?;
+    let conf = resource(&app, "avrdude/avrdude.conf")?;
+    let fw = resource(&app, "firmware")?;
+    let _guard = begin(&state)?;
+    let cancel = state.cancel.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = diagnosis::Tools {
+            exe: &exe,
+            conf: &conf,
+            firmware: &fw,
+        };
+        isp::programmer_ready(&tools, &port, &cancel, |_| {})
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The check stopped unexpectedly: {e}")))?
+}
+
+/// Opens the folder holding the chip backups in Explorer.
+#[tauri::command]
+fn open_backups_folder(app: AppHandle) -> Result<(), AppError> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = backup_dir(&app, true)?.ok_or_else(|| AppError::new("No backups folder."))?;
+    std::fs::create_dir_all(&dir)?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::new(format!("Cannot open the backups folder: {e}")))
 }
 
 #[tauri::command]
@@ -375,17 +411,55 @@ fn cancel_avrdude(state: State<'_, JobState>) {
     state.cancel.store(true, Ordering::SeqCst);
 }
 
+/// Keeps a second copy of the program from driving the same boards at the same time.
+/// Returns false when another copy is already running (that copy is brought to the front).
+#[cfg(windows)]
+fn first_instance() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    use windows::core::w;
+    // SAFETY: plain Win32 calls with static strings; the mutex handle is kept for the
+    // life of the process on purpose, so Windows releases it when the program exits.
+    unsafe {
+        let Ok(_mutex) = CreateMutexW(None, false, w!("Local\\in.edu.vsa.arduinorepairtool"))
+        else {
+            return true;
+        };
+        if GetLastError() != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        if let Ok(hwnd) = FindWindowW(None, w!("Arduino Repair Tool")) {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        false
+    }
+}
+
+#[cfg(not(windows))]
+fn first_instance() -> bool {
+    true
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if !first_instance() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(JobState::default())
         .setup(|app| {
+            let version = app.package_info().version.to_string();
             let dir = app
                 .path()
                 .app_local_data_dir()
                 .map_err(|e| format!("Cannot find the app data folder: {e}"))
-                .map(|b| embedded::runtime_dir(&b, &app.package_info().version.to_string()))
+                .inspect(|b| embedded::remove_old_runtimes(b, &version))
+                .map(|b| embedded::runtime_dir(&b, &version))
                 .and_then(|d| {
                     embedded::extract(&d)
                         .map(|()| d)
@@ -405,7 +479,9 @@ pub fn run() {
             run_burn,
             run_blink,
             run_blink_r4,
-            run_avrdude,
+            load_isp_programmer,
+            check_isp_programmer,
+            open_backups_folder,
             cancel_avrdude
         ])
         .run(tauri::generate_context!())

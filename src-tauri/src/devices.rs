@@ -8,7 +8,7 @@ pub struct RawDevice {
     pub name: String,
     pub hardware_id: String,
     pub is_port: bool,
-    /// Windows configuration-manager problem code (0 = none, 43 = descriptor request failed).
+    /// Windows configuration-manager problem code (0 = none, 28 = no driver, 43 = descriptor failed).
     pub problem: u32,
 }
 
@@ -23,17 +23,42 @@ pub struct PortInfo {
     pub vid: Option<u16>,
     pub pid: Option<u16>,
     pub board_guess: Option<String>,
+    /// USB serial port (a board). Built-in and Bluetooth ports are listed but never chosen automatically.
+    pub usb: bool,
+}
+
+/// A board that Windows sees but that offers no usable serial port.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum OtherKind {
+    /// Uno R4 Minima waiting in its DFU bootloader (no COM port in this mode).
+    R4MinimaBootloader,
+    /// The USB chip (ATmega16U2/8U2) of an Uno or Mega lost its firmware and sits in DFU mode.
+    UsbChipDfu,
+    /// A USB-serial chip whose Windows driver is missing or failed.
+    DriverProblem,
+    /// "Device Descriptor Request Failed": the USB chip or its data lines are not working.
+    DescriptorFailed,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum UsbState {
-    /// Nothing relevant is connected (charge-only cable, dead USB chip, unplugged).
-    NoDevice,
-    /// The board is seen but Windows could not read its descriptor.
-    DescriptorFailed { name: String },
-    /// One or more serial ports are present.
-    Ports { ports: Vec<PortInfo> },
+#[serde(rename_all = "camelCase")]
+pub struct OtherDevice {
+    /// Stable choice key for the port list, for example `usb:r4MinimaBootloader:0`.
+    pub key: String,
+    pub kind: OtherKind,
+    pub name: String,
+    pub vid: Option<u16>,
+    pub pid: Option<u16>,
+    pub problem: u32,
+}
+
+/// Everything relevant that Windows sees. Both lists empty means no board at all.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbState {
+    pub ports: Vec<PortInfo>,
+    pub others: Vec<OtherDevice>,
 }
 
 pub fn parse_vid_pid(hardware_id: &str) -> (Option<u16>, Option<u16>) {
@@ -76,45 +101,124 @@ fn is_arduino_vid(vid: u16) -> bool {
     matches!(vid, 0x2341 | 0x2A03 | 0x1A86 | 0x0403 | 0x10C4)
 }
 
-/// Turns the raw Windows device list into a diagnosis-ready state.
-pub fn classify(devices: &[RawDevice]) -> UsbState {
-    let mut ports: Vec<PortInfo> = Vec::new();
-    for d in devices.iter().filter(|d| d.is_port && d.problem == 0) {
-        if let Some(port) = extract_com_port(&d.name) {
-            let (vid, pid) = parse_vid_pid(&d.hardware_id);
-            ports.push(PortInfo {
-                port,
-                name: d.name.clone(),
-                vid,
-                pid,
-                board_guess: board_guess(vid, pid).map(str::to_string),
-            });
-        }
+/// Board-related USB devices that have no serial port, recognised by their USB identity.
+pub fn other_kind(hardware_id: &str, is_port: bool, problem: u32) -> Option<OtherKind> {
+    if !hardware_id.to_ascii_uppercase().starts_with("USB\\") {
+        return None;
     }
-    if !ports.is_empty() {
-        ports.sort_by(|a, b| a.port.len().cmp(&b.port.len()).then(a.port.cmp(&b.port)));
-        return UsbState::Ports { ports };
+    let (vid, pid) = parse_vid_pid(hardware_id);
+    match (vid, pid) {
+        (Some(0x2341), Some(0x0369)) => return Some(OtherKind::R4MinimaBootloader),
+        // Atmel DFU bootloader of the ATmega16U2 (Uno R3, Mega R3) and ATmega8U2 (older boards).
+        (Some(0x03EB), Some(0x2FEF | 0x2FF7)) => return Some(OtherKind::UsbChipDfu),
+        _ => {}
     }
-    if let Some(d) = devices
-        .iter()
-        .find(|d| d.problem == PROBLEM_FAILED_POST_START)
+    if problem == PROBLEM_FAILED_POST_START
+        && (vid.is_none() || vid == Some(0) || vid.is_some_and(is_arduino_vid))
     {
-        return UsbState::DescriptorFailed {
-            name: d.name.clone(),
-        };
+        return Some(OtherKind::DescriptorFailed);
     }
-    UsbState::NoDevice
+    if problem != 0 && vid.is_some_and(is_arduino_vid) {
+        return Some(OtherKind::DriverProblem);
+    }
+    if is_port && problem != 0 {
+        return Some(OtherKind::DriverProblem);
+    }
+    None
 }
 
-/// Whether a raw device is worth keeping: any serial port, or a failed USB device.
-pub fn is_relevant(hardware_id: &str, is_port: bool, problem: u32) -> bool {
-    if is_port {
-        return true;
+/// Turns the raw Windows device list into a diagnosis-ready state.
+pub fn classify(devices: &[RawDevice]) -> UsbState {
+    let mut state = UsbState::default();
+    for d in devices {
+        if d.is_port && d.problem == 0 {
+            if let Some(port) = extract_com_port(&d.name) {
+                let (vid, pid) = parse_vid_pid(&d.hardware_id);
+                state.ports.push(PortInfo {
+                    port,
+                    name: d.name.clone(),
+                    vid,
+                    pid,
+                    board_guess: board_guess(vid, pid).map(str::to_string),
+                    usb: vid.is_some(),
+                });
+            }
+            continue;
+        }
+        let Some(kind) = other_kind(&d.hardware_id, d.is_port, d.problem) else {
+            continue;
+        };
+        let (vid, pid) = parse_vid_pid(&d.hardware_id);
+        // A composite device shows up once per interface: keep one entry per identity.
+        if state
+            .others
+            .iter()
+            .any(|o| o.kind == kind && o.vid == vid && o.pid == pid)
+        {
+            continue;
+        }
+        let n = state.others.iter().filter(|o| o.kind == kind).count();
+        let key_kind = serde_json::to_value(kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        state.others.push(OtherDevice {
+            key: format!("usb:{key_kind}:{n}"),
+            kind,
+            name: d.name.clone(),
+            vid,
+            pid,
+            problem: d.problem,
+        });
     }
-    let (vid, _) = parse_vid_pid(hardware_id);
-    problem == PROBLEM_FAILED_POST_START
-        && (hardware_id.to_ascii_uppercase().starts_with("USB\\")
-            && (vid.is_none() || vid == Some(0) || vid.is_some_and(is_arduino_vid)))
+    state
+        .ports
+        .sort_by(|a, b| a.port.len().cmp(&b.port.len()).then(a.port.cmp(&b.port)));
+    state
+}
+
+/// Whether a raw device is worth keeping: any serial port, or a board-related USB device.
+pub fn is_relevant(hardware_id: &str, is_port: bool, problem: u32) -> bool {
+    is_port || other_kind(hardware_id, is_port, problem).is_some()
+}
+
+/// The board a diagnosis should look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pick {
+    Port(PortInfo),
+    Other(OtherDevice),
+    /// Nothing usable is connected.
+    Nothing,
+    /// Automatic choice is impossible: more than one board is connected.
+    Several(usize),
+    /// The port the user chose is no longer present.
+    Missing(String),
+}
+
+/// Chooses the board to check: the one the user selected, or the only board present.
+/// `exclude` is a port that must never be chosen automatically (the programmer board).
+pub fn pick(state: &UsbState, wanted: Option<&str>, exclude: Option<&str>) -> Pick {
+    if let Some(w) = wanted.filter(|w| !w.is_empty()) {
+        if let Some(p) = state.ports.iter().find(|p| p.port.eq_ignore_ascii_case(w)) {
+            return Pick::Port(p.clone());
+        }
+        if let Some(o) = state.others.iter().find(|o| o.key == w) {
+            return Pick::Other(o.clone());
+        }
+        return Pick::Missing(w.to_string());
+    }
+    let ports: Vec<&PortInfo> = state
+        .ports
+        .iter()
+        .filter(|p| p.usb)
+        .filter(|p| exclude.is_none_or(|x| !p.port.eq_ignore_ascii_case(x)))
+        .collect();
+    match (ports.len(), state.others.len()) {
+        (0, 0) => Pick::Nothing,
+        (1, 0) => Pick::Port(ports[0].clone()),
+        (0, 1) => Pick::Other(state.others[0].clone()),
+        (a, b) => Pick::Several(a + b),
+    }
 }
 
 #[cfg(windows)]
@@ -164,7 +268,13 @@ pub fn enumerate() -> Result<Vec<RawDevice>, crate::error::AppError> {
             let mut status = CM_DEVNODE_STATUS_FLAGS(0);
             let mut problem = CM_PROB(0);
             let _ = CM_Get_DevNode_Status(&mut status, &mut problem, data.DevInst, 0);
-            if !is_relevant(&hardware_id, is_port, problem.0) {
+            // The problem code is only meaningful when Windows flags a problem.
+            let problem = if status.0 & DN_HAS_PROBLEM.0 != 0 {
+                problem.0
+            } else {
+                0
+            };
+            if !is_relevant(&hardware_id, is_port, problem) {
                 continue;
             }
             let name = property(set, &data, SPDRP_FRIENDLYNAME)
@@ -174,7 +284,7 @@ pub fn enumerate() -> Result<Vec<RawDevice>, crate::error::AppError> {
                 name,
                 hardware_id,
                 is_port,
-                problem: problem.0,
+                problem,
             });
         }
         let _ = SetupDiDestroyDeviceInfoList(set);
@@ -197,12 +307,24 @@ pub fn detect() -> Result<UsbState, crate::error::AppError> {
 mod tests {
     use super::*;
 
+    /// Windows problem code for "the drivers for this device are not installed".
+    const PROBLEM_NO_DRIVER: u32 = 28;
+
     fn port(name: &str, hw: &str) -> RawDevice {
         RawDevice {
             name: name.into(),
             hardware_id: hw.into(),
             is_port: true,
             problem: 0,
+        }
+    }
+
+    fn other(name: &str, hw: &str, problem: u32) -> RawDevice {
+        RawDevice {
+            name: name.into(),
+            hardware_id: hw.into(),
+            is_port: false,
+            problem,
         }
     }
 
@@ -241,31 +363,74 @@ mod tests {
     }
 
     #[test]
-    fn no_devices_means_no_device() {
-        assert_eq!(classify(&[]), UsbState::NoDevice);
+    fn no_devices_means_empty_state() {
+        assert_eq!(classify(&[]), UsbState::default());
     }
 
     #[test]
     fn port_is_detected_with_board_guess() {
         let s = classify(&[port("Arduino Uno (COM3)", "USB\\VID_2341&PID_0043")]);
-        match s {
-            UsbState::Ports { ports } => {
-                assert_eq!(ports[0].port, "COM3");
-                assert_eq!(ports[0].board_guess.as_deref(), Some("Arduino Uno R3"));
-            }
-            other => panic!("unexpected {other:?}"),
-        }
+        assert_eq!(s.ports[0].port, "COM3");
+        assert_eq!(s.ports[0].board_guess.as_deref(), Some("Arduino Uno R3"));
+        assert!(s.ports[0].usb);
     }
 
     #[test]
     fn descriptor_failure_detected() {
-        let d = RawDevice {
-            name: "Unknown USB Device (Device Descriptor Request Failed)".into(),
-            hardware_id: "USB\\VID_0000&PID_0002".into(),
-            is_port: false,
-            problem: PROBLEM_FAILED_POST_START,
-        };
-        assert!(matches!(classify(&[d]), UsbState::DescriptorFailed { .. }));
+        let s = classify(&[other(
+            "Unknown USB Device (Device Descriptor Request Failed)",
+            "USB\\VID_0000&PID_0002",
+            PROBLEM_FAILED_POST_START,
+        )]);
+        assert_eq!(s.others[0].kind, OtherKind::DescriptorFailed);
+    }
+
+    #[test]
+    fn r4_minima_bootloader_without_port_is_seen() {
+        let s = classify(&[other(
+            "UNO R4 Minima DFU",
+            "USB\\VID_2341&PID_0369&REV_0100",
+            0,
+        )]);
+        assert!(s.ports.is_empty());
+        assert_eq!(s.others[0].kind, OtherKind::R4MinimaBootloader);
+        assert_eq!(s.others[0].key, "usb:r4MinimaBootloader:0");
+    }
+
+    #[test]
+    fn erased_16u2_is_seen_with_or_without_driver() {
+        for problem in [0, PROBLEM_NO_DRIVER] {
+            let s = classify(&[other("ATmega16U2 DFU", "USB\\VID_03EB&PID_2FEF", problem)]);
+            assert_eq!(s.others[0].kind, OtherKind::UsbChipDfu);
+        }
+    }
+
+    #[test]
+    fn ch340_without_driver_is_a_driver_problem() {
+        let s = classify(&[other(
+            "USB2.0-Serial",
+            "USB\\VID_1A86&PID_7523&REV_0264",
+            PROBLEM_NO_DRIVER,
+        )]);
+        assert_eq!(s.others[0].kind, OtherKind::DriverProblem);
+    }
+
+    #[test]
+    fn composite_interfaces_are_listed_once() {
+        let s = classify(&[
+            other("R4 DFU", "USB\\VID_2341&PID_0369&MI_00", 0),
+            other("R4 DFU", "USB\\VID_2341&PID_0369", 0),
+        ]);
+        assert_eq!(s.others.len(), 1);
+    }
+
+    #[test]
+    fn healthy_unrelated_devices_are_ignored() {
+        assert!(!is_relevant("USB\\VID_046D&PID_C52B", false, 43));
+        assert!(!is_relevant("USB\\VID_2341&PID_0043", false, 0));
+        assert!(!is_relevant("PCI\\VEN_8086", false, 0));
+        assert!(is_relevant("", true, 0));
+        assert!(is_relevant("USB\\VID_0000&PID_0002", false, 43));
     }
 
     #[test]
@@ -274,18 +439,39 @@ mod tests {
             port("A (COM10)", "USB\\VID_1A86&PID_7523"),
             port("B (COM3)", ""),
         ]);
-        match s {
-            UsbState::Ports { ports } => assert_eq!(ports[0].port, "COM3"),
-            other => panic!("unexpected {other:?}"),
-        }
+        assert_eq!(s.ports[0].port, "COM3");
     }
 
     #[test]
-    fn relevance_filter() {
-        assert!(is_relevant("", true, 0));
-        assert!(is_relevant("USB\\VID_0000&PID_0002", false, 43));
-        assert!(!is_relevant("USB\\VID_046D&PID_C52B", false, 43));
-        assert!(!is_relevant("PCI\\VEN_8086", false, 0));
+    fn automatic_pick_never_guesses_between_boards() {
+        let s = classify(&[
+            port("Communications Port (COM1)", "ACPI\\PNP0501"),
+            port("Arduino Uno (COM5)", "USB\\VID_2341&PID_0043"),
+        ]);
+        // The built-in COM1 is ignored; the only board is chosen.
+        assert!(matches!(pick(&s, None, None), Pick::Port(p) if p.port == "COM5"));
+        let two = classify(&[
+            port("Arduino Uno (COM5)", "USB\\VID_2341&PID_0043"),
+            port("USB-SERIAL CH340 (COM7)", "USB\\VID_1A86&PID_7523"),
+        ]);
+        assert_eq!(pick(&two, None, None), Pick::Several(2));
+        // The programmer board is excluded, so the repaired board is chosen.
+        assert!(matches!(pick(&two, None, Some("COM5")), Pick::Port(p) if p.port == "COM7"));
+        assert!(
+            matches!(pick(&two, Some("COM5"), Some("COM5")), Pick::Port(p) if p.port == "COM5")
+        );
+        assert_eq!(pick(&two, Some("COM9"), None), Pick::Missing("COM9".into()));
+        assert_eq!(pick(&UsbState::default(), None, None), Pick::Nothing);
+    }
+
+    #[test]
+    fn other_devices_can_be_picked_by_key() {
+        let s = classify(&[other("R4", "USB\\VID_2341&PID_0369", 0)]);
+        assert!(matches!(pick(&s, None, None), Pick::Other(_)));
+        assert!(matches!(
+            pick(&s, Some("usb:r4MinimaBootloader:0"), None),
+            Pick::Other(_)
+        ));
     }
 
     #[test]
