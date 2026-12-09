@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "about",
+  "description": "Capability for the About box: version, third-party notices, the Vidyasagar Academy links, fitting its height to the text, closing itself.",
+  "windows": [
+    "about"
+  ],
+  "permissions": [
+    "core:window:allow-close",
+    "allow-app-info",
+    "allow-get-notice",
+    "allow-about-fit",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://vsa.edu.in/*"
+        },
+        {
+          "url": "mailto:softinquiry@vsa.edu.in"
+        }
+      ]
+    }
+  ]
+}

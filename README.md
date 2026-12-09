@@ -13,12 +13,13 @@ Email: softinquiry@vsa.edu.in
 - **Blink test.** Uploads a fast Blink (100 ms on, 100 ms off) through the bootloader. A new board usually comes with the 1 second Blink, so the fast blink proves the upload worked. The previous program is backed up first.
 - **Code editor.** After a board check, **Write & Upload Code** opens an editor with Arduino IDE colours, line numbers, auto-indent, comment/uncomment and a right-click menu. Paste a sketch from the Arduino IDE or any text file, **Verify** it (click an error to jump to its line) and **Upload** it to the checked board. A board found by the check is named in the port list (for example "Arduino Mega 2560 (CH340)"), and the editor selects it. Saved sketches keep their previous version in the app's `sketch-versions` folder.
 
-- **Help.** Press **Help** or F1 for a built-in guide with a bookmark list, search, the repair overview and every wiring diagram with a table of its wires. The code editor has its own Help button.
+- **Help.** Press **Help** or F1 for a built-in guide with a bookmark list, search, the repair overview and every wiring diagram with a table of its wires. Help opens in its own window, so it can sit beside the main window; it remembers where it was placed. The code editor has its own Help button.
+- **About.** While the About box is open, the main window cannot be used or closed. Closing the main window also closes Help and the editor, and asks first about unsaved code.
 - **No automatic port choice.** The port list never picks a board for you, and boards that are plugged in or removed are noticed within about two seconds.
 
 ### Icons
 
-The app icon (a chip with a wrench) is drawn in `design/icon/master.svg`; `design/icon/small.svg` is the simplified drawing used at 16 and 24 px. All files in `src-tauri/icons` are made from them with `pnpm tauri icon design/icon/master.svg` (the 16 and 24 px images in `icon.ico` come from `small.svg`). Microsoft Store logos and the Store description are in `design/store-assets`.
+The app icon (a chip with a wrench) is drawn in `design/icon/master.svg`; `design/icon/small.svg` is the simplified drawing used at 16 and 24 px. All files in `src-tauri/icons` are made from them with `pnpm tauri icon design/icon/master.svg` (the 16 and 24 px images in `icon.ico` come from `small.svg`). The MSIX logos are in `packaging/msix/Assets`; the Store description and screenshots are in `design/store-assets`.
 
 ### Code editor requirements
 
@@ -50,6 +51,17 @@ Double-click `build.bat`. It runs `pnpm install` and `pnpm tauri build`, then pl
 
 - `ArduinoRepairTool_<version>_Setup.exe` (installer)
 - `ArduinoRepairTool_<version>_Portable.exe`
+
+### Microsoft Store package (MSIX)
+
+Requirements: the Windows 10/11 SDK (`makeappx.exe`, `makepri.exe`, `signtool.exe`).
+
+Double-click `build-msix.bat`. It builds the release EXE if it is missing, then runs `packaging/msix/make-msix.ps1`, which packs it with the manifest `packaging/msix/AppxManifest.template.xml` and the logos in `packaging/msix/Assets` (made by `tools/make-msix-assets.py`). Output:
+
+- `Release/ArduinoRepairTool_<version>_Store.msix`: unsigned, upload it to Partner Center (the Store signs it).
+- Optional (answer **Y**): `Release/ArduinoRepairTool_<version>_Test.msix` signed with a self-signed test certificate, plus `ArduinoRepairTool_TestCertificate.cer`. To install the test package on this PC, first import the `.cer` into *Local Machine > Trusted People* (double-click it, Install Certificate), then double-click the `.msix`. The private key stays in `packaging/msix/test-certificate.pfx`, which is not committed.
+
+Before uploading, run the Windows App Certification Kit on the test package. Store listing text, screenshots and answers for Partner Center are in `design/store-assets`.
 
 For development: `pnpm tauri dev`. Checks: `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` (in `src-tauri`) and `pnpm exec tsc --noEmit`.
 

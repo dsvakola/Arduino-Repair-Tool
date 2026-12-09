@@ -8,12 +8,14 @@ export default defineConfig(() => ({
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
-  // Two pages: the main window and the code editor window.
+  // Four pages: the main window, the code editor, the Help window and the About box.
   build: {
     rolldownOptions: {
       input: {
         main: "index.html",
         editor: "editor.html",
+        help: "help.html",
+        about: "about.html",
       },
     },
   },

@@ -1,0 +1,70 @@
+ARDUINO REPAIR TOOL - PARTNER CENTER COPY-PASTE (version 0.2.1)
+(full explanations in partner-center-submission.md)
+
+PRODUCT NAME
+Arduino Repair Tool
+
+CATEGORY
+Developer tools > Utilities   (or Education > Teaching tools)
+
+PRICE / MARKETS
+Free / All markets
+
+PRIVACY POLICY URL
+https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md
+
+WEBSITE
+https://vsa.edu.in/software/
+
+SUPPORT CONTACT
+softinquiry@vsa.edu.in
+
+SHORT DESCRIPTION
+Diagnose and repair Arduino boards: bootloader repair, Blink test and a simple code editor.
+
+DESCRIPTION
+(paste the Description section of store-description.md)
+
+WHAT'S NEW IN THIS VERSION
+The Help now opens in its own window, so you can read it beside the main window while you work. The About box is now a proper dialog that keeps the main window locked until it is closed. New icon, a built-in Help with every wiring diagram and its wire table, and a clear trademark notice.
+
+PRODUCT FEATURES
+Diagnose USB, driver, port and bootloader problems
+Burn a new bootloader with a healthy Uno R3 as ISP programmer
+Illustrated, colour-coded wiring diagrams
+Connection test and chip backup before writing
+Fast Blink test to prove the repair
+Code editor: verify and upload sketches
+Boards plugged in or removed are noticed automatically
+Built-in Help window for students and teachers
+Works offline, collects no data
+
+SEARCH TERMS
+Arduino repair
+bootloader
+ISP programmer
+ArduinoISP
+Arduino Uno
+Arduino Nano
+Mega 2560
+
+COPYRIGHT AND TRADEMARK INFO
+© 2026 Vidyasagar Academy. Arduino is a registered trademark of its respective owner. Arduino Repair Tool is independent software and is not affiliated with, sponsored or endorsed by Arduino. ATmega and AVR are trademarks of Microchip Technology Inc.
+
+DEVELOPED BY
+Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
+
+SYSTEM REQUIREMENTS (minimum)
+Windows 10 version 1809 or later, 64-bit; 4 GB RAM; one USB port; Microsoft Edge WebView2 Runtime (included in Windows 11)
+
+HARDWARE NOTE
+Needs an Arduino board (Uno R3, Uno SMD, Nano, Mega 2560 or Uno R4) connected by a USB data cable. Bootloader repair needs a second, healthy Arduino Uno R3 and five jumper wires. Verifying and uploading your own sketches needs the Arduino IDE 2 or arduino-cli installed.
+
+AGE RATING (IARC, "All Other App Types")
+Every content question: No. No user interaction, no location sharing, no purchases, no unrestricted internet, no personal data. Expected: 3+ / Everyone.
+
+NOTES FOR CERTIFICATION
+Arduino Repair Tool diagnoses and repairs Arduino microcontroller boards over USB serial (COM) ports. It works offline and needs no account. Without hardware: the main window shows "No board found"; Help (F1) opens the Help window with wiring diagrams; About shows version and credits; the ISP repair tab can be stepped through to the wiring page. With an Arduino Uno R3 connected by USB, choose its COM port and press "Diagnose board"; nothing is written to a board without a confirmation dialog. The app bundles the open-source command-line tools avrdude, dfu-util and bossac.
+
+RESTRICTED CAPABILITY JUSTIFICATION (runFullTrust)
+Arduino Repair Tool is a classic Win32 desktop application (Tauri/WebView2) packaged with the Desktop Bridge. It needs full trust to open USB serial (COM) ports and to run the bundled open-source command-line programmers avrdude, dfu-util and bossac, which read and write the flash memory of Arduino boards connected by USB. It makes no network connections, collects no data and does not install drivers or services.

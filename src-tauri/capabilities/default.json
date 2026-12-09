@@ -1,14 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window: diagnose and repair boards, open the code editor and the Vidyasagar Academy links",
+  "description": "Capability for the main window: diagnose and repair boards, open the code editor, the Help and the About box, close the program",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
     "allow-app-info",
-    "allow-get-notice",
     "allow-detect-usb-state",
     "allow-run-diagnosis",
     "allow-list-isp-targets",
@@ -22,16 +21,9 @@
     "allow-open-backups-folder",
     "allow-cancel-avrdude",
     "allow-open-editor",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [
-        {
-          "url": "https://vsa.edu.in/*"
-        },
-        {
-          "url": "mailto:softinquiry@vsa.edu.in"
-        }
-      ]
-    }
+    "core:window:allow-destroy",
+    "allow-open-about",
+    "allow-open-help",
+    "allow-request-quit"
   ]
 }

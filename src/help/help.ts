@@ -1,18 +1,20 @@
-import { listIspTargets, type IspTarget } from "../api";
+import { listen } from "@tauri-apps/api/event";
+import { appInfo, helpSection, listIspTargets, type IspTarget } from "../api";
 import appIconUrl from "../assets/app-icon.svg";
-import { TRADEMARKS } from "../ui/legal";
-import { setStatus } from "../ui/statusbar";
+import { OPEN_SOURCE, TRADEMARKS } from "../ui/legal";
+import { initContextMenus } from "../ui/contextmenu";
+import { initStatusBar, setStatus } from "../ui/statusbar";
 import { buildWiringMap } from "../ui/wiringmap";
 import { SECTIONS, type HelpSection } from "./content";
 import { WIRE_INFO, wireRows } from "./wires";
 
 /**
- * The Help window: an in-app overlay with a bookmark list on the left, the text on the
- * right, search, previous/next and keyboard navigation. Works the same in the main window
- * and in the code editor; nothing is loaded from outside the app.
+ * The Help window (help.html): a window of its own beside the main window, with a bookmark
+ * list on the left, the text on the right, search, previous/next and keyboard navigation.
+ * Nothing is loaded from outside the app.
  */
 
-let dlg: HTMLDialogElement | null = null;
+let dlg: HTMLElement | null = null;
 let current = SECTIONS[0].id;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -243,15 +245,14 @@ function moveFocus(from: HTMLAnchorElement, delta: number): void {
   to?.focus();
 }
 
-async function build(): Promise<HTMLDialogElement> {
+async function build(): Promise<HTMLElement> {
   const targets = new Map<string, IspTarget>();
   try {
     for (const t of await listIspTargets()) targets.set(t.id, t);
   } catch {
     // The diagrams then show a short note instead.
   }
-  const d = el("dialog", "help-dlg");
-  d.setAttribute("aria-label", "Help");
+  const d = el("div", "help-page");
 
   const head = el("div", "help-head");
   const title = el("h2", "app-title");
@@ -273,8 +274,7 @@ async function build(): Promise<HTMLDialogElement> {
   };
   const prev = btn("help-prev", "< Previous", "Previous section (Alt+Left)");
   const next = btn("help-next", "Next >", "Next section (Alt+Right)");
-  const close = btn("primary help-close", "Close", "Close the Help (Esc)");
-  head.append(title, search, prev, next, close);
+  head.append(title, search, prev, next);
 
   const nav = el("nav", "help-nav");
   nav.setAttribute("aria-label", "Help contents");
@@ -293,7 +293,9 @@ async function build(): Promise<HTMLDialogElement> {
   const main = el("article", "help-main");
   main.tabIndex = 0;
   for (const s of SECTIONS) main.append(sectionNode(s, targets));
-  main.append(el("footer", "help-legal", TRADEMARKS));
+  const legal = el("footer", "help-legal");
+  legal.append(el("p", undefined, TRADEMARKS), el("p", undefined, OPEN_SOURCE.replace("listed under Third-party notices", "listed under Third-party notices in the About box")));
+  main.append(legal);
 
   const body = el("div", "help-body");
   body.append(nav, main);
@@ -340,34 +342,36 @@ async function build(): Promise<HTMLDialogElement> {
   });
   prev.addEventListener("click", () => step(-1));
   next.addEventListener("click", () => step(1));
-  close.addEventListener("click", () => d.close());
-  d.addEventListener("close", () => setStatus("Help closed. Press F1 to open it again."));
   trackScroll(main);
-  document.body.append(d);
+  document.querySelector("#help-root")!.replaceWith(d);
   return d;
 }
 
-/** Opens the Help at a section (the first one by default). */
-export async function openHelp(section?: string): Promise<void> {
-  dlg ??= await build();
-  if (!dlg.open) dlg.showModal();
-  goTo(section && SECTIONS.some((s) => s.id === section) ? section : current);
+/** Builds the Help window and opens it at the section it was asked for. */
+export async function initHelpPage(): Promise<void> {
+  initStatusBar();
+  initContextMenus();
+  dlg = await build();
+  const want = await helpSection().catch(() => null);
+  goTo(want && SECTIONS.some((s) => s.id === want) ? want : SECTIONS[0].id);
+  dlg.querySelector<HTMLElement>(".help-main")?.focus();
+  // Help asked for again from another window: jump to that section.
+  void listen<string>("help-section", (e) => {
+    if (SECTIONS.some((s) => s.id === e.payload)) goTo(e.payload);
+  });
+  const ver = document.querySelector<HTMLElement>("#status-ver");
+  appInfo()
+    .then((i) => ver && (ver.textContent = `Vidyasagar Academy | v${i.version}`))
+    .catch(() => undefined);
   if (import.meta.env.DEV) {
     // Development builds report any text that runs out of its box (see overflowing()).
-    const d = dlg;
-    requestAnimationFrame(() => {
-      const bad = overflowing(d);
+    const check = () => {
+      const bad = overflowing(dlg!);
       if (bad.length) console.warn(`Help layout: ${bad.length} box(es) overflow at ${innerWidth}px`, bad);
-    });
+    };
+    requestAnimationFrame(check);
+    addEventListener("resize", () => requestAnimationFrame(check));
   }
 }
 
-/** F1 opens the Help everywhere in this window; `section` picks where it opens. */
-export function initHelpKey(section: () => string | undefined = () => undefined): void {
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "F1") {
-      e.preventDefault();
-      void openHelp(section());
-    }
-  });
-}
+window.addEventListener("DOMContentLoaded", () => void initHelpPage());

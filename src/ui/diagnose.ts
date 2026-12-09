@@ -10,7 +10,7 @@ import {
 } from "../api";
 import { blinkPanelFor } from "./blink";
 import { copyText, fillBoardSelect, otherLabel, portLabel } from "./common";
-import { openHelp } from "../help/help";
+import { openHelp } from "../help/open";
 import { showMenu } from "./contextmenu";
 import { CHOOSE_PORT, diagnoseControls, lostMessage } from "./portselect";
 import { watchPorts } from "./portwatch";

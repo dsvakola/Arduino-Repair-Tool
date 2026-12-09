@@ -2,6 +2,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  exitApp,
   appInfo,
   cancelEditorJob,
   clipboardText,
@@ -20,7 +21,7 @@ import {
   type SketchFile,
   type UsbState,
 } from "../api";
-import { initHelpKey, openHelp } from "../help/help";
+import { initHelpKey, openHelp } from "../help/open";
 import { initContextMenus, showMenu, type MenuItem } from "../ui/contextmenu";
 import { editorPortPresent, portKeys } from "../ui/portselect";
 import { watchPorts } from "../ui/portwatch";
@@ -692,6 +693,12 @@ async function init(): Promise<void> {
 
   const win = getCurrentWindow();
   void win.onCloseRequested(async (e) => {
+    if (asking) {
+      // The save-changes question is already on screen: answer it first.
+      e.preventDefault();
+      el<HTMLButtonElement>("#ed-ask-save").focus();
+      return;
+    }
     if (busy) {
       e.preventDefault();
       setStatus("Wait until the compile or upload ends, or press Cancel.");
@@ -710,6 +717,15 @@ async function init(): Promise<void> {
   boardSel.replaceChildren(new Option("Choose a board", ""));
   for (const b of boards) boardSel.append(new Option(b.name, b.id));
   applyTarget(t);
+  // The main window is closing: ask about unsaved changes, then end the program.
+  void listen("quit-request", async () => {
+    if (asking) return;
+    if (busy) {
+      setStatus("Wait until the compile or upload ends, or press Cancel. Then close the main window again.");
+      return;
+    }
+    if (await confirmDiscard("closing the program")) await exitApp();
+  });
   void listen<EditorTarget>("editor-target", (e) => {
     portGone = false;
     applyTarget(e.payload);

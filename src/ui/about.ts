@@ -1,7 +1,9 @@
 import appIconUrl from "../assets/app-icon.svg";
 import logoUrl from "../assets/logo.png";
-import { TRADEMARKS } from "./legal";
-import { appInfo, getNotice, openLink } from "../api";
+import { OPEN_SOURCE, TRADEMARKS } from "./legal";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { aboutFit, appInfo, getNotice, openAbout, openLink } from "../api";
+import { initContextMenus } from "./contextmenu";
 import { setStatus } from "./statusbar";
 
 const WEBSITE = "https://vsa.edu.in/software/";
@@ -38,9 +40,9 @@ function linkButton(label: string, url: string): HTMLButtonElement {
   return b;
 }
 
-async function build(): Promise<HTMLDialogElement> {
+async function build(): Promise<HTMLElement> {
   const info = await appInfo().catch(() => ({ name: "Arduino Repair Tool", version: "" }));
-  const dlg = el("dialog", "about");
+  const dlg = el("main", "about");
   dlg.setAttribute("aria-labelledby", "about-title");
 
   const logo = el("img", "about-logo");
@@ -64,41 +66,70 @@ async function build(): Promise<HTMLDialogElement> {
   };
   links.append(row("Website", linkButton("vsa.edu.in/software", WEBSITE)), row("Email", linkButton(EMAIL, `mailto:${EMAIL}`)));
 
-  const notice = el("details", "log");
-  notice.append(el("summary", undefined, "Third-party notices"));
+  const notice = el("details", "log about-notice");
+  notice.append(el("summary", undefined, "Third-party notices and source code"), el("p", "about-legal", OPEN_SOURCE));
   const pre = el("pre");
   notice.append(pre);
   notice.addEventListener("toggle", () => {
-    if (notice.open && !pre.textContent) void getNotice().then((t) => (pre.textContent = t));
+    if (notice.open && !pre.textContent) void getNotice().then((t) => ((pre.textContent = t), fit()));
+    else fit();
   });
 
   const close = el("button", "primary", "Close");
   close.type = "button";
-  close.addEventListener("click", () => dlg.close());
+  close.addEventListener("click", () => void getCurrentWindow().close());
 
+  // One column, as in the earlier About box; the body text is the same small size as
+  // the trademark notice so the window stays compact.
   dlg.append(
     logo,
     title,
     el("p", "about-version", info.version ? `Version ${info.version}` : ""),
-    el("p", undefined, "Diagnoses and repairs Arduino boards: checks the USB connection and the bootloader, burns a new bootloader through a healthy Uno R3 used as an ISP programmer, uploads a Blink test, and writes and uploads your own sketches."),
+    el("p", "about-desc", "Diagnoses and repairs Arduino boards: checks the USB connection and the bootloader, burns a new bootloader through a healthy Uno R3 used as an ISP programmer, uploads a Blink test, and writes and uploads your own sketches."),
     developers(),
     links,
     el("p", "about-legal", TRADEMARKS),
     notice,
     close,
   );
-  dlg.addEventListener("click", (e) => {
-    if (e.target === dlg) dlg.close();
-  });
   document.body.append(dlg);
+  close.focus({ preventScroll: true });
   return dlg;
 }
 
+/**
+ * Sizes the About window to its content: grows (or shrinks) the window by the difference
+ * between the page and the visible area, and checks again after the resize. The Rust side
+ * keeps it on the screen and centred; if the screen is too small the page scrolls.
+ */
+function fit(tries = 3): void {
+  requestAnimationFrame(() => {
+    const main = document.querySelector<HTMLElement>("main.about");
+    if (!main) return;
+    const content = Math.ceil(main.getBoundingClientRect().height);
+    if ((content <= innerHeight && content + 8 >= innerHeight) || tries <= 0) return;
+    aboutFit(content + 4, innerHeight)
+      .then(() => setTimeout(() => fit(tries - 1), 120))
+      .catch((e) => main.append(el("p", "about-legal", String(e))));
+  });
+}
+
+/** The About button of the main window: About opens as a modal window over it. */
 export function initAbout(): void {
-  const btn = document.querySelector<HTMLButtonElement>("#about-btn");
-  let dlg: HTMLDialogElement | null = null;
-  btn?.addEventListener("click", async () => {
-    dlg ??= await build();
-    dlg.showModal();
+  document.querySelector<HTMLButtonElement>("#about-btn")?.addEventListener("click", () => {
+    openAbout().catch((e) => setStatus(String(e)));
+  });
+}
+
+/** about.html: the About window itself. Esc or Close closes it. */
+export async function initAboutPage(): Promise<void> {
+  initContextMenus();
+  await build();
+  // Fit once the logo has its size, and again if the text size changes (display scaling).
+  const logo = document.querySelector<HTMLImageElement>(".about-logo");
+  if (logo && !logo.complete) logo.addEventListener("load", () => fit(), { once: true });
+  fit();
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") void getCurrentWindow().close();
   });
 }

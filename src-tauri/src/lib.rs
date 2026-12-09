@@ -1,3 +1,4 @@
+mod appwin;
 mod avrdude;
 mod devices;
 mod diagnosis;
@@ -5,6 +6,7 @@ mod editor;
 mod embedded;
 mod error;
 mod isp;
+mod package;
 mod repair;
 mod toolchain;
 
@@ -464,7 +466,7 @@ fn open_backups_folder(app: AppHandle) -> Result<(), AppError> {
     let dir = backup_dir(&app, true)?.ok_or_else(|| AppError::new("No backups folder."))?;
     std::fs::create_dir_all(&dir)?;
     app.opener()
-        .open_path(dir.to_string_lossy(), None::<&str>)
+        .open_path(package::visible_path(&dir).to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::new(format!("Cannot open the backups folder: {e}")))
 }
 
@@ -543,6 +545,46 @@ async fn open_editor(
         .build()
         .map_err(|e| AppError::new(format!("Cannot open the code editor: {e}")))?;
     Ok(())
+}
+
+/// Async, so the window is built off the main thread (a sync command would deadlock on Windows).
+#[tauri::command]
+async fn open_about(
+    app: AppHandle,
+    window: tauri::Window,
+    state: State<'_, appwin::WindowState>,
+) -> Result<(), AppError> {
+    appwin::open_about(&app, &window, &state)
+}
+
+#[tauri::command]
+async fn open_help(
+    app: AppHandle,
+    section: Option<String>,
+    state: State<'_, appwin::WindowState>,
+) -> Result<(), AppError> {
+    appwin::open_help(&app, section, &state)
+}
+
+#[tauri::command]
+fn help_section(state: State<'_, appwin::WindowState>) -> Option<String> {
+    appwin::take_help_section(&state)
+}
+
+#[tauri::command]
+fn about_fit(app: AppHandle, content: f64, viewport: f64) -> Result<(), AppError> {
+    appwin::about_fit(&app, content, viewport)
+}
+
+#[tauri::command]
+fn request_quit(app: AppHandle) -> bool {
+    appwin::request_quit(&app)
+}
+
+/// Ends the program; the editor calls it after the user answered about unsaved changes.
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -1067,6 +1109,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(JobState::default())
         .manage(EditorState::default())
+        .manage(appwin::WindowState::default())
+        .on_window_event(appwin::on_window_event)
         .setup(|app| {
             let version = app.package_info().version.to_string();
             let dir = app
@@ -1108,7 +1152,13 @@ pub fn run() {
             clipboard_text,
             verify_sketch,
             upload_sketch,
-            cancel_editor_job
+            cancel_editor_job,
+            open_about,
+            about_fit,
+            open_help,
+            help_section,
+            request_quit,
+            exit_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

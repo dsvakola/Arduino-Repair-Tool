@@ -322,3 +322,24 @@ export const getNotice = (): Promise<string> => invoke<string>("get_notice");
 
 /** Opens the Vidyasagar Academy website or e-mail address (the only links the app may open). */
 export const openLink = (url: string): Promise<void> => openUrl(url);
+
+// ------------------------------------------------------------------ windows
+
+/** Opens About as a modal window over the calling window. */
+export const openAbout = (): Promise<void> => invoke<void>("open_about");
+
+/** Opens (or brings forward) the Help window at a section. */
+export const openHelpWindow = (section?: string): Promise<void> => invoke<void>("open_help", { section: section ?? null });
+
+/** The section the Help window was asked to open at, once. */
+export const helpSection = (): Promise<string | null> => invoke<string | null>("help_section");
+
+/** Asked when the main window closes: true when it may close now. */
+export const requestQuit = (): Promise<boolean> => invoke<boolean>("request_quit");
+
+/** Ends the program (after the editor asked about unsaved changes). */
+export const exitApp = (): Promise<void> => invoke<void>("exit_app");
+
+/** The About window asks for the height its content needs. */
+export const aboutFit = (content: number, viewport: number): Promise<void> =>
+  invoke<void>("about_fit", { content, viewport });

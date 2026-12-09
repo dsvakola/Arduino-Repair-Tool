@@ -22,6 +22,8 @@
     "allow-clipboard-text",
     "allow-verify-sketch",
     "allow-upload-sketch",
-    "allow-cancel-editor-job"
+    "allow-cancel-editor-job",
+    "allow-open-help",
+    "allow-exit-app"
   ]
 }

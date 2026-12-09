@@ -26,6 +26,12 @@ const COMMANDS: &[&str] = &[
     "verify_sketch",
     "upload_sketch",
     "cancel_editor_job",
+    "open_about",
+    "about_fit",
+    "open_help",
+    "help_section",
+    "request_quit",
+    "exit_app",
 ];
 
 fn main() {

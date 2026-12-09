@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "help",
+  "description": "Capability for the Help window: read-only. The wiring data for the diagrams, the version for the status bar, the section to show.",
+  "windows": [
+    "help"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-app-info",
+    "allow-list-isp-targets",
+    "allow-help-section"
+  ]
+}

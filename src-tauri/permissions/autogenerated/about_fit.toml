@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-about-fit"
+description = "Enables the about_fit command without any pre-configured scope."
+commands.allow = ["about_fit"]
+
+[[permission]]
+identifier = "deny-about-fit"
+description = "Denies the about_fit command without any pre-configured scope."
+commands.deny = ["about_fit"]

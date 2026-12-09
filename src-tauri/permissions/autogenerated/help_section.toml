@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-help-section"
+description = "Enables the help_section command without any pre-configured scope."
+commands.allow = ["help_section"]
+
+[[permission]]
+identifier = "deny-help-section"
+description = "Denies the help_section command without any pre-configured scope."
+commands.deny = ["help_section"]
