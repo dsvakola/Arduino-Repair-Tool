@@ -1,7 +1,9 @@
 import {
   cancelAvrdude,
   detectUsbState,
+  openEditor,
   runDiagnosis,
+  type EditorTarget,
   type DiagReport,
   type NextAction,
   type UsbState,
@@ -70,6 +72,29 @@ function renderReport(r: DiagReport): void {
   }
 }
 
+/** The checked board as the code editor needs it. */
+function editorTargetOf(r: DiagReport): EditorTarget {
+  return {
+    port: r.port?.port ?? null,
+    signature: r.probe?.signature ?? null,
+    chip: r.probe?.chip ?? null,
+    programmer: r.probe?.programmer ?? null,
+    baud: r.probe?.baud ?? null,
+    r4Variant: r.r4?.variant ?? null,
+    boardGuess: r.port?.boardGuess ?? null,
+  };
+}
+
+async function openCodeEditor(): Promise<void> {
+  if (!lastReport) return;
+  try {
+    await openEditor(editorTargetOf(lastReport));
+    setStatus("Code editor opened.");
+  } catch (e) {
+    setStatus(String(e));
+  }
+}
+
 function fillPorts(usb: UsbState, keep: string): void {
   fillBoardSelect(el<HTMLSelectElement>("#port"), usb, keep);
 }
@@ -107,6 +132,7 @@ async function diagnose(): Promise<void> {
       } else {
         lastReport = e.report;
         renderReport(e.report);
+        el<HTMLButtonElement>("#open-editor").disabled = false;
         fillPorts(e.report.usb, port ?? "");
         setStatus(`Diagnosis finished: ${e.report.diagnosis.title}`);
       }
@@ -127,6 +153,7 @@ async function diagnose(): Promise<void> {
 export function initDiagnose(): void {
   el<HTMLButtonElement>("#diagnose").addEventListener("click", () => void diagnose());
   el<HTMLButtonElement>("#refresh").addEventListener("click", () => void refreshPorts());
+  el<HTMLButtonElement>("#open-editor").addEventListener("click", () => void openCodeEditor());
   el<HTMLButtonElement>("#cancel").addEventListener("click", () => {
     setStatus("Cancelling...");
     void cancelAvrdude();

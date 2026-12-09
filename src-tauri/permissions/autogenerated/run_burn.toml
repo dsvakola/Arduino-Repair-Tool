@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-burn"
+description = "Enables the run_burn command without any pre-configured scope."
+commands.allow = ["run_burn"]
+
+[[permission]]
+identifier = "deny-run-burn"
+description = "Denies the run_burn command without any pre-configured scope."
+commands.deny = ["run_burn"]

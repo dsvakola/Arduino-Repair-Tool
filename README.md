@@ -10,6 +10,11 @@ Website: https://vsa.edu.in/software/ , e-mail: softinquiry@vsa.edu.in
 - **Diagnose.** Reads what Windows sees and asks the board's bootloader. It tells a charge-only cable, a USB fault, a busy port, a missing bootloader and a healthy board apart, and gives step-by-step advice.
 - **ISP repair (guided).** Choose the faulty board, load the ISP programmer onto a healthy Uno R3, wire the boards with the on-screen wiring map, test the connection, then burn the bootloader. The chip contents can be backed up first, and nothing is erased without a preview and confirmation.
 - **Blink test.** Uploads Blink through the bootloader. The previous program is backed up first.
+- **Code editor.** After a board check, **Write & upload code** opens an editor with Arduino IDE colours, line numbers, auto-indent, comment/uncomment and a right-click menu. Paste a sketch from the Arduino IDE or any text file, **Verify** it (click an error to jump to its line) and **Upload** it to the checked board. Saved sketches keep their previous version in the app's `sketch-versions` folder.
+
+### Code editor requirements
+
+Verify and Upload compile with the Arduino compiler already installed on the computer; none is bundled. Install the [Arduino IDE](https://www.arduino.cc/en/software) (1.8 or 2.x) or arduino-cli and open it once. The boards package must be installed in the IDE's Boards Manager (Arduino AVR Boards, MiniCore for the bare ATmega chips, Arduino UNO R4 Boards for the Uno R4). Uploading uses the tools bundled with this app.
 
 ## Supported boards
 

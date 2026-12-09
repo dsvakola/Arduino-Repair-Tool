@@ -1,6 +1,6 @@
 [package]
 name = "arduino-repair-tool"
-version = "0.0.4"
+version = "0.1.0"
 description = "Diagnoses and repairs Arduino boards"
 authors = ["Vidyasagar Academy"]
 edition = "2024"
@@ -22,9 +22,10 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_SystemInformation"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

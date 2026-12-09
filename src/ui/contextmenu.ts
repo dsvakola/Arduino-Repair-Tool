@@ -2,6 +2,10 @@ export interface MenuItem {
   label: string;
   action: () => void;
   disabled?: boolean;
+  /** Keyboard shortcut shown at the right, for example "Ctrl+C". */
+  shortcut?: string;
+  /** Draws a separator line above this item. */
+  separator?: boolean;
 }
 
 let open: HTMLElement | null = null;
@@ -17,9 +21,23 @@ export function showMenu(x: number, y: number, items: MenuItem[]): void {
   menu.className = "ctx-menu";
   menu.setAttribute("role", "menu");
   for (const item of items) {
+    if (item.separator) {
+      const hr = document.createElement("div");
+      hr.className = "ctx-sep";
+      hr.setAttribute("role", "separator");
+      menu.append(hr);
+    }
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = item.label;
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    b.append(label);
+    if (item.shortcut) {
+      const key = document.createElement("span");
+      key.className = "ctx-key";
+      key.textContent = item.shortcut;
+      b.append(key);
+    }
     b.disabled = item.disabled ?? false;
     b.setAttribute("role", "menuitem");
     b.addEventListener("click", () => {

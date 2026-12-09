@@ -220,6 +220,107 @@ export function runBlinkR4(
   return invoke<void>("run_blink_r4", { variant, port, rateMs, onEvent: channel });
 }
 
+/** The diagnosed board handed to the code editor. */
+export interface EditorTarget {
+  port: string | null;
+  signature: string | null;
+  chip: string | null;
+  programmer: string | null;
+  baud: number | null;
+  r4Variant: "minima" | "wifi" | null;
+  boardGuess: string | null;
+  /** Set by the back end: the board that fits the diagnosis. */
+  boardId?: string | null;
+}
+
+/** Opens the code editor window (or brings it to the front) for the diagnosed board. */
+export const openEditor = (target: EditorTarget): Promise<void> => invoke<void>("open_editor", { target });
+
+export const editorTarget = (): Promise<EditorTarget | null> => invoke<EditorTarget | null>("editor_target");
+
+export interface BoardInfo {
+  id: string;
+  name: string;
+  fqbn: string;
+  signature: string | null;
+  r4Variant: "minima" | "wifi" | null;
+}
+
+export const listBoards = (): Promise<BoardInfo[]> => invoke<BoardInfo[]>("list_boards");
+
+export interface ToolchainInfo {
+  kind: "arduinoCli" | "ide2" | "ide1";
+  path: string;
+  description: string;
+}
+
+/** The Arduino compiler installed on this computer, or null when there is none. */
+export const toolchainInfo = (): Promise<ToolchainInfo | null> => invoke<ToolchainInfo | null>("toolchain_info");
+
+export interface SketchFile {
+  path: string;
+  name: string;
+  text: string;
+}
+
+/** Shows the Open dialog; null when the user cancels. */
+export const sketchOpen = (): Promise<SketchFile | null> => invoke<SketchFile | null>("sketch_open");
+
+/** Saves to a file the user opened or saved before in this window. */
+export const sketchSave = (path: string, text: string): Promise<void> => invoke<void>("sketch_save", { path, text });
+
+/** Shows the Save As dialog and saves; null when the user cancels. */
+export const sketchSaveAs = (suggested: string, text: string): Promise<SketchFile | null> =>
+  invoke<SketchFile | null>("sketch_save_as", { suggested, text });
+
+export const clipboardText = (): Promise<string> => invoke<string>("clipboard_text");
+
+export type Level = "error" | "warning" | "note" | "plain";
+
+export interface EditorResult {
+  success: boolean;
+  cancelled: boolean;
+  title: string;
+  message: string;
+  summary: string[];
+  steps: string[];
+  backupPath: string | null;
+}
+
+export type EditorEvent =
+  | { event: "stage"; text: string }
+  | { event: "line"; text: string; level: Level; line: number | null; col: number | null }
+  | { event: "progress"; task: string; percent: number }
+  | { event: "done"; result: EditorResult };
+
+function editorChannel(onEvent: (e: EditorEvent) => void): Channel<EditorEvent> {
+  const channel = new Channel<EditorEvent>();
+  channel.onmessage = onEvent;
+  return channel;
+}
+
+/** Compiles the sketch with the installed Arduino compiler. */
+export const verifySketch = (
+  boardId: string,
+  name: string,
+  text: string,
+  path: string | null,
+  onEvent: (e: EditorEvent) => void,
+): Promise<void> => invoke<void>("verify_sketch", { boardId, name, text, path, onEvent: editorChannel(onEvent) });
+
+/** Compiles the sketch, then uploads it to the diagnosed board. */
+export const uploadSketch = (
+  boardId: string,
+  name: string,
+  text: string,
+  path: string | null,
+  backup: boolean,
+  onEvent: (e: EditorEvent) => void,
+): Promise<void> =>
+  invoke<void>("upload_sketch", { boardId, name, text, path, backup, onEvent: editorChannel(onEvent) });
+
+export const cancelEditorJob = (): Promise<void> => invoke<void>("cancel_editor_job");
+
 export const getNotice = (): Promise<string> => invoke<string>("get_notice");
 
 /** Opens the Vidyasagar Academy website or e-mail address (the only links the app may open). */

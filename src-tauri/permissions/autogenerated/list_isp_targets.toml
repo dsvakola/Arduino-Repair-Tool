@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-isp-targets"
+description = "Enables the list_isp_targets command without any pre-configured scope."
+commands.allow = ["list_isp_targets"]
+
+[[permission]]
+identifier = "deny-list-isp-targets"
+description = "Denies the list_isp_targets command without any pre-configured scope."
+commands.deny = ["list_isp_targets"]

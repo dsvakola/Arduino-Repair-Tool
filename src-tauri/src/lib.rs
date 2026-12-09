@@ -1,18 +1,22 @@
 mod avrdude;
 mod devices;
 mod diagnosis;
+mod editor;
 mod embedded;
 mod error;
 mod isp;
 mod repair;
+mod toolchain;
 
 use error::AppError;
-use serde::Serialize;
-use std::path::PathBuf;
-use std::sync::Arc;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -464,6 +468,553 @@ fn open_backups_folder(app: AppHandle) -> Result<(), AppError> {
         .map_err(|e| AppError::new(format!("Cannot open the backups folder: {e}")))
 }
 
+/// The board the code editor uploads to, as found by the last diagnosis.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorTarget {
+    port: Option<String>,
+    signature: Option<String>,
+    chip: Option<String>,
+    programmer: Option<String>,
+    baud: Option<u32>,
+    r4_variant: Option<String>,
+    board_guess: Option<String>,
+    /// Filled in by the back end: the board that fits the diagnosis.
+    #[serde(default)]
+    board_id: Option<String>,
+}
+
+#[derive(Default)]
+struct EditorState {
+    target: Mutex<Option<EditorTarget>>,
+    /// Sketch files the user picked in an Open or Save dialog; only these may be written.
+    allowed: Mutex<HashSet<PathBuf>>,
+    cancel: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+}
+
+fn lock_err<T>(_: T) -> AppError {
+    AppError::new("Internal state is unavailable. Restart the program.")
+}
+
+/// Size of the editor window that fits the screen of the main window at any display scaling.
+fn editor_size(app: &AppHandle) -> ((f64, f64), (f64, f64)) {
+    let screen = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| {
+            let s = m.size().to_logical::<f64>(m.scale_factor());
+            (s.width, s.height)
+        })
+        .unwrap_or((1280.0, 720.0));
+    let size = ((screen.0 * 0.9).min(1100.0), (screen.1 * 0.85).min(780.0));
+    let min = (size.0.min(640.0), size.1.min(420.0));
+    (size, min)
+}
+
+#[tauri::command]
+async fn open_editor(
+    app: AppHandle,
+    state: State<'_, EditorState>,
+    mut target: EditorTarget,
+) -> Result<(), AppError> {
+    target.board_id = toolchain::default_board(
+        target.signature.as_deref(),
+        target.baud,
+        target.board_guess.as_deref(),
+        target.r4_variant.as_deref(),
+    )
+    .map(str::to_string);
+    *state.target.lock().map_err(lock_err)? = Some(target.clone());
+    if let Some(w) = app.get_webview_window("editor") {
+        let _ = app.emit_to("editor", "editor-target", &target);
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let (size, min) = editor_size(&app);
+    WebviewWindowBuilder::new(&app, "editor", WebviewUrl::App("editor.html".into()))
+        .title("Code Editor - Arduino Repair Tool")
+        .inner_size(size.0, size.1)
+        .min_inner_size(min.0, min.1)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|e| AppError::new(format!("Cannot open the code editor: {e}")))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn editor_target(state: State<'_, EditorState>) -> Result<Option<EditorTarget>, AppError> {
+    Ok(state.target.lock().map_err(lock_err)?.clone())
+}
+
+#[tauri::command]
+fn list_boards() -> Vec<toolchain::BoardInfo> {
+    toolchain::BOARDS.iter().map(Into::into).collect()
+}
+
+#[tauri::command]
+async fn toolchain_info() -> Result<Option<toolchain::ToolchainInfo>, AppError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        toolchain::detect(&toolchain::Env::from_system()).map(|t| t.info())
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The search stopped unexpectedly: {e}")))
+}
+
+/// Folder the Open and Save dialogs start in: the sketchbook, when there is one.
+fn sketch_dir() -> Option<PathBuf> {
+    toolchain::Env::from_system().sketchbook()
+}
+
+fn allow(state: &EditorState, p: &Path) -> Result<(), AppError> {
+    state
+        .allowed
+        .lock()
+        .map_err(lock_err)?
+        .insert(p.to_path_buf());
+    Ok(())
+}
+
+fn is_allowed(state: &EditorState, p: &Path) -> Result<bool, AppError> {
+    Ok(state.allowed.lock().map_err(lock_err)?.contains(p))
+}
+
+#[tauri::command]
+async fn sketch_open(
+    window: WebviewWindow,
+    state: State<'_, EditorState>,
+) -> Result<Option<editor::SketchFile>, AppError> {
+    let mut dlg = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Open sketch")
+        .add_filter("Arduino sketch", &["ino", "pde"])
+        .add_filter("C and C++ files", &["h", "hpp", "c", "cpp"]);
+    if let Some(d) = sketch_dir() {
+        dlg = dlg.set_directory(d);
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || dlg.blocking_pick_file())
+        .await
+        .map_err(|e| AppError::new(format!("The Open dialog stopped unexpectedly: {e}")))?;
+    let Some(fp) = picked else {
+        return Ok(None);
+    };
+    let path = fp
+        .into_path()
+        .map_err(|e| AppError::new(format!("Cannot use this file: {e}")))?;
+    let file = editor::read_sketch(&path)?;
+    allow(&state, &path)?;
+    Ok(Some(file))
+}
+
+fn versions_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|d| d.join("sketch-versions"))
+}
+
+#[tauri::command]
+async fn sketch_save(
+    app: AppHandle,
+    state: State<'_, EditorState>,
+    path: String,
+    text: String,
+) -> Result<(), AppError> {
+    let p = PathBuf::from(&path);
+    if !is_allowed(&state, &p)? {
+        return Err(AppError::new(
+            "This file was not opened in the editor. Use Save As.",
+        ));
+    }
+    let versions = versions_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        editor::write_sketch(&p, &text, versions.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::new(format!("Saving stopped unexpectedly: {e}")))?
+}
+
+#[tauri::command]
+async fn sketch_save_as(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, EditorState>,
+    suggested: String,
+    text: String,
+) -> Result<Option<editor::SketchFile>, AppError> {
+    let stem = toolchain::sketch_name(suggested.trim_end_matches(".ino"));
+    let mut dlg = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Save sketch as")
+        .set_file_name(format!("{stem}.ino"))
+        .add_filter("Arduino sketch", &["ino"]);
+    if let Some(d) = sketch_dir() {
+        dlg = dlg.set_directory(d);
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || dlg.blocking_save_file())
+        .await
+        .map_err(|e| AppError::new(format!("The Save dialog stopped unexpectedly: {e}")))?;
+    let Some(fp) = picked else {
+        return Ok(None);
+    };
+    let mut path = fp
+        .into_path()
+        .map_err(|e| AppError::new(format!("Cannot use this file: {e}")))?;
+    if path.extension().is_none() {
+        path.set_extension("ino");
+    }
+    let versions = versions_dir(&app);
+    let (p, t) = (path.clone(), text.clone());
+    tauri::async_runtime::spawn_blocking(move || editor::write_sketch(&p, &t, versions.as_deref()))
+        .await
+        .map_err(|e| AppError::new(format!("Saving stopped unexpectedly: {e}")))??;
+    allow(&state, &path)?;
+    Ok(Some(editor::SketchFile {
+        name: editor::file_name(&path),
+        path: path.to_string_lossy().into_owned(),
+        text,
+    }))
+}
+
+/// Text on the Windows clipboard, for the editor's Paste menu item.
+#[tauri::command]
+fn clipboard_text() -> Result<String, AppError> {
+    read_clipboard()
+}
+
+#[cfg(windows)]
+fn read_clipboard() -> Result<String, AppError> {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    // SAFETY: the clipboard is opened and closed around the read; the global memory block is
+    // locked while the UTF-16 text is copied out and its terminating zero is searched for.
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
+            return Ok(String::new());
+        }
+        OpenClipboard(None)
+            .map_err(|_| AppError::new("The clipboard is in use by another program."))?;
+        let text = GetClipboardData(CF_UNICODETEXT).ok().and_then(|h: HANDLE| {
+            let g = HGLOBAL(h.0);
+            let p = GlobalLock(g) as *const u16;
+            if p.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+            let _ = GlobalUnlock(g);
+            Some(s)
+        });
+        let _ = CloseClipboard();
+        Ok(text.unwrap_or_default())
+    }
+}
+
+#[cfg(not(windows))]
+fn read_clipboard() -> Result<String, AppError> {
+    Ok(String::new())
+}
+
+fn begin_editor(state: &EditorState) -> Result<RunGuard, AppError> {
+    if state.running.swap(true, Ordering::SeqCst) {
+        return Err(AppError::new(
+            "The editor is already compiling or uploading.",
+        ));
+    }
+    state.cancel.store(false, Ordering::SeqCst);
+    Ok(RunGuard(state.running.clone()))
+}
+
+/// Folder for the temporary sketch copy and build output.
+fn editor_work_dir() -> PathBuf {
+    std::env::temp_dir()
+        .join("in.edu.vsa.arduinorepairtool")
+        .join("editor")
+}
+
+/// The sketch file on disk, when the editor text came from one the user opened or saved.
+fn sketch_source(state: &EditorState, path: Option<String>) -> Result<Option<PathBuf>, AppError> {
+    Ok(match path.map(PathBuf::from) {
+        Some(p) if is_allowed(state, &p)? => Some(p),
+        _ => None,
+    })
+}
+
+/// Compiles the sketch with the installed compiler. Returns the result and the program file.
+fn compile_for_editor(
+    board: &'static toolchain::Board,
+    name: &str,
+    text: &str,
+    source: Option<&Path>,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(editor::EditorEvent),
+) -> Result<editor::Built, AppError> {
+    let env = toolchain::Env::from_system();
+    let Some(tc) = toolchain::detect(&env) else {
+        let mut r =
+            editor::EditorResult::new(false, "No Arduino compiler found", toolchain::NO_TOOLCHAIN);
+        r.steps
+            .push("Download: https://www.arduino.cc/en/software".into());
+        return Ok(editor::Built {
+            result: r,
+            program: None,
+        });
+    };
+    let req = editor::BuildRequest {
+        toolchain: &tc,
+        env: &env,
+        board,
+        name,
+        text,
+        source,
+        work: &editor_work_dir(),
+    };
+    editor::build(&req, cancel, emit)
+}
+
+fn find_board(board_id: &str) -> Result<&'static toolchain::Board, AppError> {
+    toolchain::board(board_id)
+        .ok_or_else(|| AppError::new("Unknown board. Choose a board in the list."))
+}
+
+#[tauri::command]
+async fn verify_sketch(
+    state: State<'_, EditorState>,
+    board_id: String,
+    name: String,
+    text: String,
+    path: Option<String>,
+    on_event: Channel<editor::EditorEvent>,
+) -> Result<(), AppError> {
+    let board = find_board(&board_id)?;
+    let source = sketch_source(&state, path)?;
+    let _guard = begin_editor(&state)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let built = tauri::async_runtime::spawn_blocking(move || {
+        compile_for_editor(board, &name, &text, source.as_deref(), &cancel, &mut |e| {
+            let _ = ch.send(e);
+        })
+    })
+    .await
+    .map_err(|e| AppError::new(format!("The compile stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(editor::EditorEvent::Done {
+        result: built.result,
+    });
+    Ok(())
+}
+
+fn repair_to_editor(e: repair::RepairEvent) -> Option<editor::EditorEvent> {
+    Some(match e {
+        repair::RepairEvent::Stage { text } => editor::EditorEvent::Stage { text },
+        repair::RepairEvent::Line { text } => editor::EditorEvent::Line {
+            text,
+            level: toolchain::Level::Plain,
+            line: None,
+            col: None,
+        },
+        repair::RepairEvent::Progress { task, percent } => {
+            editor::EditorEvent::Progress { task, percent }
+        }
+        repair::RepairEvent::Done { .. } => return None,
+    })
+}
+
+/// Explains why the chosen board cannot be uploaded to the diagnosed board, if it cannot.
+fn upload_mismatch(board: &toolchain::Board, t: &EditorTarget) -> Option<String> {
+    match (board.signature, board.r4_variant) {
+        (Some(sig), _) => {
+            let found = t.signature.as_deref()?;
+            (!found.eq_ignore_ascii_case(sig)).then(|| {
+                format!(
+                    "The board chosen ({}) does not match the chip found on {} ({}). Choose the right board, or check the board again in the main window.",
+                    board.name,
+                    t.port.as_deref().unwrap_or("the port"),
+                    t.chip.as_deref().unwrap_or(found)
+                )
+            })
+        }
+        (None, Some(v)) => (t.r4_variant.as_deref() != Some(v)).then(|| {
+            format!(
+                "The board chosen ({}) is not the board that was checked. Choose the right board, or check the board again in the main window.",
+                board.name
+            )
+        }),
+        (None, None) => Some("This board cannot be uploaded to.".into()),
+    }
+}
+
+/// Where an Uno R4 in bootloader mode is right now: Ok(port) (None for the Minima, which has
+/// no port in this mode), or Err with what the user must do.
+fn r4_bootloader(variant: &str) -> Result<Option<String>, Box<editor::EditorResult>> {
+    let not_ready = || {
+        let mut r = Box::new(editor::EditorResult::new(
+            false,
+            "Put the Uno R4 in bootloader mode",
+            "The Uno R4 takes a new program only in bootloader mode.",
+        ));
+        r.steps = vec![
+            "Press the reset button on the board twice quickly. The L LED starts to fade in and out.".into(),
+            "Then press Upload again (the program is compiled again in a few seconds).".into(),
+        ];
+        r
+    };
+    let usb = devices::detect().map_err(|_| not_ready())?;
+    match variant {
+        "minima" => usb
+            .others
+            .iter()
+            .any(|o| o.kind == devices::OtherKind::R4MinimaBootloader && o.problem == 0)
+            .then_some(None)
+            .ok_or_else(not_ready),
+        _ => usb
+            .ports
+            .iter()
+            .find(|p| {
+                p.board_guess
+                    .as_deref()
+                    .is_some_and(|g| g.contains("Uno R4 WiFi") && g.contains("bootloader mode"))
+            })
+            .map(|p| Some(p.port.clone()))
+            .ok_or_else(not_ready),
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn upload_sketch(
+    app: AppHandle,
+    state: State<'_, EditorState>,
+    jobs: State<'_, JobState>,
+    board_id: String,
+    name: String,
+    text: String,
+    path: Option<String>,
+    backup: bool,
+    on_event: Channel<editor::EditorEvent>,
+) -> Result<(), AppError> {
+    let board = find_board(&board_id)?;
+    let target = state
+        .target
+        .lock()
+        .map_err(lock_err)?
+        .clone()
+        .ok_or_else(|| AppError::new("Check the board in the main window first."))?;
+    if let Some(why) = upload_mismatch(board, &target) {
+        return Err(AppError::new(why));
+    }
+    let source = sketch_source(&state, path)?;
+    let avr = if board.signature.is_some() {
+        let need = |v: Option<String>| {
+            v.ok_or_else(|| AppError::new("Check the board in the main window first."))
+        };
+        Some((
+            need(target.port.clone())?,
+            need(target.signature.clone())?,
+            need(target.programmer.clone())?,
+            target
+                .baud
+                .ok_or_else(|| AppError::new("Check the board in the main window first."))?,
+            resource(&app, "avrdude/avrdude.exe")?,
+            resource(&app, "avrdude/avrdude.conf")?,
+            resource(&app, "firmware")?,
+        ))
+    } else {
+        None
+    };
+    let r4_dir = if board.r4_variant.is_some() {
+        Some(resource(&app, "r4")?)
+    } else {
+        None
+    };
+    let backup_dir = backup_dir(&app, backup && avr.is_some())?;
+    let _guard = begin_editor(&state)?;
+    // The boards are shared with the main window: no diagnosis or repair while uploading.
+    let _board_guard = begin(&jobs)?;
+    let cancel = state.cancel.clone();
+    let ch = on_event.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || -> Result<editor::EditorResult, AppError> {
+            let mut emit = |e: editor::EditorEvent| {
+                let _ = ch.send(e);
+            };
+            let built =
+                compile_for_editor(board, &name, &text, source.as_deref(), &cancel, &mut emit)?;
+            let (Some(program), true) = (built.program, built.result.success) else {
+                return Ok(built.result);
+            };
+            let summary = built.result.summary;
+            let mut on_repair = |e: repair::RepairEvent| {
+                if let Some(ev) = repair_to_editor(e) {
+                    emit(ev);
+                }
+            };
+            let r = if let Some((port, sig, prog, baud, exe, conf, fw)) = &avr {
+                let tools = diagnosis::Tools {
+                    exe,
+                    conf,
+                    firmware: fw,
+                };
+                let req = repair::ProgramRequest {
+                    port,
+                    signature: sig,
+                    programmer: prog,
+                    baud: *baud,
+                    hex: &program,
+                    backup_dir: backup_dir.as_deref(),
+                };
+                repair::upload_program(&tools, &req, &cancel, &mut on_repair)?
+            } else {
+                let variant = board.r4_variant.unwrap_or("minima");
+                let port = match r4_bootloader(variant) {
+                    Ok(p) => p,
+                    Err(mut r) => {
+                        r.summary = summary;
+                        return Ok(*r);
+                    }
+                };
+                let dir = r4_dir.as_deref().unwrap_or(Path::new("."));
+                repair::upload_program_r4(
+                    dir,
+                    variant,
+                    port.as_deref(),
+                    &program,
+                    &cancel,
+                    &mut on_repair,
+                )?
+            };
+            let mut out = editor::EditorResult::new(r.success, &r.title, &r.message);
+            out.cancelled = r.outcome == avrdude::Outcome::Cancelled;
+            out.steps = r.steps;
+            out.backup_path = r.backup_path;
+            out.summary = summary;
+            Ok(out)
+        })
+        .await
+        .map_err(|e| AppError::new(format!("The upload stopped unexpectedly: {e}")))??;
+    let _ = on_event.send(editor::EditorEvent::Done { result });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_editor_job(state: State<'_, EditorState>) {
+    state.cancel.store(true, Ordering::SeqCst);
+}
+
 #[tauri::command]
 fn cancel_avrdude(state: State<'_, JobState>) {
     state.cancel.store(true, Ordering::SeqCst);
@@ -509,7 +1060,9 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(JobState::default())
+        .manage(EditorState::default())
         .setup(|app| {
             let version = app.package_info().version.to_string();
             let dir = app
@@ -540,7 +1093,18 @@ pub fn run() {
             load_isp_programmer,
             check_isp_programmer,
             open_backups_folder,
-            cancel_avrdude
+            cancel_avrdude,
+            open_editor,
+            editor_target,
+            list_boards,
+            toolchain_info,
+            sketch_open,
+            sketch_save,
+            sketch_save_as,
+            clipboard_text,
+            verify_sketch,
+            upload_sketch,
+            cancel_editor_job
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

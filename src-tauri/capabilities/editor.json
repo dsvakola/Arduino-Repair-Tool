@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "editor",
+  "description": "Capability for the code editor window: its own commands only, board updates from the main window, the file name in the title, closing after asking about unsaved changes",
+  "windows": [
+    "editor"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy",
+    "allow-app-info",
+    "allow-editor-target",
+    "allow-list-boards",
+    "allow-toolchain-info",
+    "allow-sketch-open",
+    "allow-sketch-save",
+    "allow-sketch-save-as",
+    "allow-clipboard-text",
+    "allow-verify-sketch",
+    "allow-upload-sketch",
+    "allow-cancel-editor-job"
+  ]
+}

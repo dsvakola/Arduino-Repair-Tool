@@ -1,12 +1,27 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Capability for the main window: diagnose and repair boards, open the code editor and the Vidyasagar Academy links",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
+    "allow-app-info",
+    "allow-get-notice",
+    "allow-detect-usb-state",
+    "allow-run-diagnosis",
+    "allow-list-isp-targets",
+    "allow-run-isp-test",
+    "allow-get-burn-plan",
+    "allow-run-burn",
+    "allow-run-blink",
+    "allow-run-blink-r4",
+    "allow-load-isp-programmer",
+    "allow-check-isp-programmer",
+    "allow-open-backups-folder",
+    "allow-cancel-avrdude",
+    "allow-open-editor",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

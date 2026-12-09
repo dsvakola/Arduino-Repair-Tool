@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/editor/editor.css" />
+    <title>Code Editor - Arduino Repair Tool</title>
+    <script type="module" src="/src/editor/main.ts" defer></script>
+  </head>
+  <body class="editor-page">
+    <header class="ed-toolbar" aria-label="Editor toolbar">
+      <div class="ed-group">
+        <button id="ed-verify" type="button" class="ed-icon" title="Verify (Ctrl+R)" data-status="Verify: compile the sketch and check it for errors (Ctrl+R).">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg><span>Verify</span>
+        </button>
+        <button id="ed-upload" type="button" class="ed-icon" title="Upload (Ctrl+U)" data-status="Upload: compile the sketch and write it to the board (Ctrl+U).">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg><span>Upload</span>
+        </button>
+        <button id="ed-cancel" type="button" hidden data-status="Stop the compile or upload.">Cancel</button>
+      </div>
+      <div class="ed-group">
+        <button id="ed-new" type="button" class="ed-icon" title="New (Ctrl+N)" data-status="Start a new sketch (Ctrl+N).">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z M14 3v4h4" /></svg><span>New</span>
+        </button>
+        <button id="ed-open" type="button" class="ed-icon" title="Open (Ctrl+O)" data-status="Open a sketch file (Ctrl+O).">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z" /></svg><span>Open</span>
+        </button>
+        <button id="ed-save" type="button" class="ed-icon" title="Save (Ctrl+S)" data-status="Save the sketch (Ctrl+S).">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13l3 3v13H4z M8 4v5h8V4 M8 20v-6h8v6" /></svg><span>Save</span>
+        </button>
+        <button id="ed-saveas" type="button" class="ed-icon" title="Save As (Ctrl+Shift+S)" data-status="Save the sketch under a new name (Ctrl+Shift+S).">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13l3 3v6 M4 4v16h8 M8 4v5h8V4 M14 21l1-3 5-5 2 2-5 5z" /></svg><span>Save As</span>
+        </button>
+      </div>
+      <div class="ed-group ed-board">
+        <label for="ed-board">Board</label>
+        <select id="ed-board" data-status="The board the sketch is compiled for. Chosen from the board check in the main window."></select>
+        <span id="ed-port" class="ed-port" data-status="The port the sketch is uploaded to, from the board check in the main window."></span>
+        <label class="ed-check" data-status="Save the program now on the board to the backups folder before uploading.">
+          <input id="ed-backup" type="checkbox" checked /> Backup first
+        </label>
+      </div>
+    </header>
+
+    <div class="ed-file" id="ed-file" data-status="The sketch being edited.">sketch.ino</div>
+
+    <main class="ed-main">
+      <div class="ed-code" id="ed-code">
+        <div class="ed-gutter" id="ed-gutter" aria-hidden="true"><div id="ed-lines"></div></div>
+        <div class="ed-area">
+          <pre class="ed-hl" id="ed-hl" aria-hidden="true"></pre>
+          <textarea id="ed-text" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Sketch code"></textarea>
+        </div>
+      </div>
+      <div class="ed-split" id="ed-split" role="separator" aria-orientation="horizontal" title="Drag to resize the output" data-status="Drag to change the size of the output pane."></div>
+      <section class="ed-output" id="ed-output-pane" aria-label="Output">
+        <div class="ed-out-head">
+          <span>Output</span>
+          <progress id="ed-progress" max="100" hidden></progress>
+          <button id="ed-clear" type="button" class="link" data-status="Clear the output.">Clear</button>
+        </div>
+        <div class="ed-out" id="ed-out" tabindex="0" data-status="Compiler and upload output. Click an error to go to its line. Right-click to copy."></div>
+      </section>
+    </main>
+
+    <footer id="statusbar">
+      <span id="status-msg">Ready</span>
+      <span id="status-ver">Vidyasagar Academy</span>
+    </footer>
+
+    <dialog id="ed-ask" class="ed-ask" aria-labelledby="ed-ask-title">
+      <h2 id="ed-ask-title">Save changes?</h2>
+      <p id="ed-ask-text"></p>
+      <div class="ed-ask-buttons">
+        <button id="ed-ask-save" type="button" class="primary">Save</button>
+        <button id="ed-ask-discard" type="button">Don't save</button>
+        <button id="ed-ask-cancel" type="button">Cancel</button>
+      </div>
+    </dialog>
+  </body>
+</html>

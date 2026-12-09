@@ -16,6 +16,9 @@ pub enum Operation {
     WriteFuse { name: String, value: u8 },
     /// Write a bundled firmware file (file name only, resolved inside the firmware folder).
     WriteFlash { file: String },
+    /// Write a hex file built by the app itself (absolute path). Never taken from the UI.
+    #[serde(skip)]
+    WriteFlashFile { path: PathBuf },
     /// Chip erase.
     Erase,
 }
@@ -152,6 +155,13 @@ pub fn build_args(
                 let p = firmware_path(firmware_dir, file)?;
                 a.push("-U".into());
                 a.push(format!("flash:w:{}:i", p.to_string_lossy()));
+            }
+            Operation::WriteFlashFile { path } => {
+                if !path.is_absolute() || !path.is_file() {
+                    return Err(AppError::new("The program file to upload is missing."));
+                }
+                a.push("-U".into());
+                a.push(format!("flash:w:{}:i", path.to_string_lossy()));
             }
             Operation::Erase => a.push("-e".into()),
         }

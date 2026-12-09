@@ -1,0 +1,91 @@
+/* Code editor window. Sizes are in CSS pixels, so they scale with the Windows display setting. */
+
+body.editor-page { overflow: hidden; }
+
+.ed-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  padding: 6px 10px; background: var(--bar); border-bottom: 1px solid var(--line);
+}
+.ed-group { display: flex; align-items: center; gap: 4px; }
+.ed-group + .ed-group { padding-left: 14px; border-left: 1px solid var(--line); }
+.ed-board { flex: 1 1 auto; min-width: 0; gap: 8px; }
+.ed-board select { min-width: 0; max-width: 260px; padding: 4px 8px; }
+.ed-port { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-check { display: flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+
+button.ed-icon { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; }
+button.ed-icon svg {
+  width: 18px; height: 18px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+#ed-verify svg { stroke: #00979c; }
+#ed-upload svg { stroke: #00979c; }
+button.ed-icon:disabled svg { stroke: currentColor; }
+
+.ed-file {
+  padding: 4px 12px; font-size: 13px; font-weight: 600;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.ed-main { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+
+/* The code area keeps the light Arduino IDE look in every theme, so the colours stay true. */
+.ed-code {
+  --code-font: 14px/20px Consolas, "Cascadia Mono", "Courier New", monospace;
+  flex: 1 1 auto; display: flex; min-height: 80px; background: #ffffff; color: #1d2733;
+}
+.ed-gutter {
+  flex: none; overflow: hidden; background: #f3f5f7; border-right: 1px solid #dde3e8;
+  color: #8a97a3; font: var(--code-font); text-align: right; user-select: none;
+}
+#ed-lines { padding: 6px 10px 6px 12px; min-width: 2ch; white-space: pre; }
+#ed-lines .err { color: #ffffff; background: #c62828; border-radius: 3px; }
+#ed-lines .cur { color: #1d2733; font-weight: 600; }
+
+.ed-area { position: relative; flex: 1 1 auto; min-width: 0; }
+.ed-hl, #ed-text {
+  position: absolute; top: 0; left: 0; margin: 0; padding: 6px 12px;
+  font: var(--code-font); tab-size: 2; white-space: pre; letter-spacing: 0; word-spacing: 0;
+  border: 0; box-sizing: border-box;
+}
+.ed-hl { right: 0; bottom: 0; overflow: hidden; pointer-events: none; color: #1d2733; }
+#ed-text {
+  width: 100%; height: 100%; resize: none; outline: none; overflow: auto;
+  background: transparent; color: transparent; caret-color: #1d2733;
+}
+#ed-text::selection { background: rgba(0, 151, 156, 0.28); color: transparent; }
+
+.tk-comment { color: #95a5a6; }
+.tk-string { color: #005c5f; }
+.tk-number { color: #434f54; }
+.tk-preproc { color: #728e00; }
+.tk-func { color: #d35400; }
+.tk-structure { color: #5e6d03; font-weight: 600; }
+.tk-constant { color: #00979c; }
+.tk-type { color: #00979c; }
+.tk-control { color: #728e00; }
+
+.ed-split { flex: none; height: 6px; cursor: row-resize; background: var(--bar); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ed-split:hover, .ed-split.drag { background: var(--accent); }
+
+.ed-output { flex: none; display: flex; flex-direction: column; height: 28%; min-height: 60px; background: #1f262d; color: #e3e8ee; }
+.ed-out-head { display: flex; align-items: center; gap: 12px; padding: 3px 10px; font-size: 13px; background: #2a333c; }
+.ed-out-head span { font-weight: 600; }
+.ed-out-head progress { width: 160px; height: 8px; accent-color: #00979c; }
+.ed-out-head button.link { margin-left: auto; color: #9fd8db; }
+.ed-out { flex: 1 1 auto; overflow: auto; padding: 4px 10px 8px; font: 12.5px/18px Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; word-break: break-word; user-select: text; outline: none; }
+.ed-out .l-error { color: #ff8a80; }
+.ed-out .l-warning { color: #ffd166; }
+.ed-out .l-note { color: #9fd8db; }
+.ed-out .l-stage { color: #ffffff; font-weight: 600; margin-top: 4px; }
+.ed-out .l-info { color: #b9c4ce; }
+.ed-out .l-ok { color: #7ee787; font-weight: 600; }
+.ed-out .l-fail { color: #ff8a80; font-weight: 600; }
+.ed-out .jump { cursor: pointer; text-decoration: underline dotted; }
+.ed-out .jump:hover { background: rgba(255, 255, 255, 0.08); }
+
+dialog.ed-ask { max-width: 460px; width: calc(100% - 48px); padding: 20px 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); }
+dialog.ed-ask::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog.ed-ask h2 { margin: 0 0 8px; font-size: 18px; }
+.ed-ask-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

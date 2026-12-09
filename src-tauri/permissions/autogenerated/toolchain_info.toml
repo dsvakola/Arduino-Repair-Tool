@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toolchain-info"
+description = "Enables the toolchain_info command without any pre-configured scope."
+commands.allow = ["toolchain_info"]
+
+[[permission]]
+identifier = "deny-toolchain-info"
+description = "Denies the toolchain_info command without any pre-configured scope."
+commands.deny = ["toolchain_info"]

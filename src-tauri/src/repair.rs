@@ -159,6 +159,7 @@ pub fn describe_plan(target_id: &str, signature: &str) -> Result<Vec<String>, Ap
             }
             Operation::WriteFuse { name, value } => format!("Write the {name} to 0x{value:02X}"),
             Operation::WriteFlash { file } => format!("Write the bootloader {file}"),
+            Operation::WriteFlashFile { path } => format!("Write {}", path.display()),
         });
     }
     if let Some(n) = plan.note {
@@ -180,20 +181,27 @@ fn check_rate(ms: u32) -> Result<u32, AppError> {
     }
 }
 
+/// The avrdude part name of a chip that is programmed through its bootloader.
+pub fn avr_part(signature: &str) -> Option<&'static str> {
+    Some(match signature.to_ascii_uppercase().as_str() {
+        SIG_328P => "m328p",
+        SIG_ATMEGA8 => "m8",
+        SIG_2560 => "m2560",
+        SIG_328 => "m328",
+        SIG_328PB => "m328pb",
+        _ => return None,
+    })
+}
+
 /// Blink for the chip (hex file, avrdude part) when uploading through its bootloader.
 pub fn blink_for(signature: &str, ms: u32) -> Result<(String, &'static str), AppError> {
     let ms = check_rate(ms)?;
-    let (name, part) = match signature.to_ascii_uppercase().as_str() {
-        SIG_328P => ("uno", "m328p"),
-        SIG_ATMEGA8 => ("atmega8", "m8"),
-        SIG_2560 => ("mega", "m2560"),
-        SIG_328 => ("uno", "m328"),
-        SIG_328PB => ("uno", "m328pb"),
-        _ => {
-            return Err(AppError::new(
-                "The Blink test is not available for this chip.",
-            ));
-        }
+    let unavailable = || AppError::new("The Blink test is not available for this chip.");
+    let part = avr_part(signature).ok_or_else(unavailable)?;
+    let name = match signature.to_ascii_uppercase().as_str() {
+        SIG_ATMEGA8 => "atmega8",
+        SIG_2560 => "mega",
+        _ => "uno",
     };
     Ok((format!("blink_{name}_{ms}.hex"), part))
 }
@@ -257,14 +265,14 @@ pub fn stamp(day: u16, month: u16, year: u16, hour: u16, minute: u16) -> String 
 
 /// The computer's local date and time, as `stamp` writes it.
 #[cfg(windows)]
-fn local_stamp() -> String {
+pub fn local_stamp() -> String {
     // SAFETY: GetLocalTime only fills the returned structure.
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     stamp(t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute)
 }
 
 #[cfg(not(windows))]
-fn local_stamp() -> String {
+pub fn local_stamp() -> String {
     stamp(1, 1, 1970, 0, 0)
 }
 
@@ -451,16 +459,40 @@ pub struct BlinkRequest<'a> {
     pub backup_dir: Option<&'a Path>,
 }
 
-pub fn upload_blink(
+/// One program written through the board's own bootloader.
+struct FlashRequest<'a> {
+    port: &'a str,
+    signature: &'a str,
+    programmer: &'a str,
+    baud: u32,
+    part: &'a str,
+    write: Operation,
+    backup_dir: Option<&'a Path>,
+}
+
+/// How a bootloader write ended.
+enum Flashed {
+    /// The write ran; `outcome` says whether it worked.
+    Ran {
+        outcome: Outcome,
+        saved: Option<PathBuf>,
+    },
+    /// Stopped before anything was written (cancelled, wrong board, backup failed).
+    Stopped(RepairResult),
+}
+
+/// Confirms the board answers with the expected chip, optionally saves a backup, then writes.
+/// Nothing is written unless the chip signature matches.
+fn flash_through_bootloader(
     tools: &Tools,
-    req: &BlinkRequest,
+    req: &FlashRequest,
+    what: &str,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(RepairEvent),
-) -> Result<RepairResult, AppError> {
-    let (file, part) = blink_for(req.signature, req.rate_ms)?;
+) -> Result<Flashed, AppError> {
     let job = |ops: Vec<Operation>, dry: bool| JobSpec {
         programmer: req.programmer.into(),
-        part: part.into(),
+        part: req.part.into(),
         port: Some(req.port.into()),
         baud: Some(req.baud),
         operations: ops,
@@ -472,37 +504,92 @@ pub fn upload_blink(
     stage(emit, "Confirming the board...");
     let (outcome, sig) = step(tools, &job(vec![], true), cancel, emit)?;
     if outcome == Outcome::Cancelled {
-        return Ok(result(
+        return Ok(Flashed::Stopped(result(
             false,
             outcome,
             "Cancelled",
             "Nothing was changed on the board.",
             &[],
             None,
-        ));
+        )));
+    }
+    if outcome == Outcome::PortError {
+        return Ok(Flashed::Stopped(result(
+            false,
+            outcome,
+            "The port is busy",
+            "The board's port could not be opened. Nothing was changed.",
+            &["Close the Serial Monitor and other programs using the board, then try again."],
+            None,
+        )));
     }
     if sig.as_deref().map(str::to_ascii_uppercase).as_deref()
         != Some(&req.signature.to_ascii_uppercase())
     {
-        return Ok(result(
+        return Ok(Flashed::Stopped(result(
             false,
             outcome,
             "Board not confirmed",
             "The board did not answer as expected, so nothing was changed.",
             &["Run the board check again."],
             None,
-        ));
+        )));
     }
     let mut saved = None;
     if let Some(dir) = req.backup_dir {
         match backup(tools, &job(vec![], false), dir, cancel, emit)? {
             Ok(f) => saved = Some(f),
-            Err(o) => return Ok(backup_failed(o)),
+            Err(o) => return Ok(Flashed::Stopped(backup_failed(o))),
         }
     }
-    stage(emit, "Uploading the Blink test...");
-    let ops = vec![Operation::WriteFlash { file }];
-    let (outcome, _) = step(tools, &job(ops, false), cancel, emit)?;
+    stage(emit, what);
+    let (outcome, _) = step(tools, &job(vec![req.write.clone()], false), cancel, emit)?;
+    Ok(Flashed::Ran { outcome, saved })
+}
+
+fn cancelled_or_failed(outcome: Outcome, saved: Option<&Path>) -> RepairResult {
+    if outcome == Outcome::Cancelled {
+        return result(
+            false,
+            outcome,
+            "Cancelled",
+            "The upload was stopped.",
+            &[],
+            saved,
+        );
+    }
+    result(
+        false,
+        outcome,
+        "Upload failed",
+        "The board did not accept the program.",
+        &["Unplug and re-plug the board, close other programs using it, and try again."],
+        saved,
+    )
+}
+
+pub fn upload_blink(
+    tools: &Tools,
+    req: &BlinkRequest,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let (file, part) = blink_for(req.signature, req.rate_ms)?;
+    let flash = FlashRequest {
+        port: req.port,
+        signature: req.signature,
+        programmer: req.programmer,
+        baud: req.baud,
+        part,
+        write: Operation::WriteFlash { file },
+        backup_dir: req.backup_dir,
+    };
+    let (outcome, saved) =
+        match flash_through_bootloader(tools, &flash, "Uploading the Blink test...", cancel, emit)?
+        {
+            Flashed::Stopped(r) => return Ok(r),
+            Flashed::Ran { outcome, saved } => (outcome, saved),
+        };
     let chip = chip_name(req.signature).unwrap_or("the chip");
     Ok(match outcome {
         Outcome::Ok => result(
@@ -518,22 +605,60 @@ pub fn upload_blink(
             ],
             saved.as_deref(),
         ),
-        Outcome::Cancelled => result(
-            false,
+        _ => cancelled_or_failed(outcome, saved.as_deref()),
+    })
+}
+
+pub struct ProgramRequest<'a> {
+    pub port: &'a str,
+    pub signature: &'a str,
+    pub programmer: &'a str,
+    pub baud: u32,
+    /// Absolute path of the compiled .hex file.
+    pub hex: &'a Path,
+    pub backup_dir: Option<&'a Path>,
+}
+
+/// Uploads a compiled program (from the code editor) through the board's bootloader.
+pub fn upload_program(
+    tools: &Tools,
+    req: &ProgramRequest,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let part = avr_part(req.signature)
+        .ok_or_else(|| AppError::new("Uploading is not available for this chip."))?;
+    let flash = FlashRequest {
+        port: req.port,
+        signature: req.signature,
+        programmer: req.programmer,
+        baud: req.baud,
+        part,
+        write: Operation::WriteFlashFile {
+            path: req.hex.to_path_buf(),
+        },
+        backup_dir: req.backup_dir,
+    };
+    let (outcome, saved) = match flash_through_bootloader(
+        tools,
+        &flash,
+        &format!("Uploading to {}...", req.port),
+        cancel,
+        emit,
+    )? {
+        Flashed::Stopped(r) => return Ok(r),
+        Flashed::Ran { outcome, saved } => (outcome, saved),
+    };
+    Ok(match outcome {
+        Outcome::Ok => result(
+            true,
             outcome,
-            "Cancelled",
-            "The upload was stopped.",
+            "Upload complete",
+            &format!("The program is running on the board at {}.", req.port),
             &[],
             saved.as_deref(),
         ),
-        _ => result(
-            false,
-            outcome,
-            "Upload failed",
-            "The board did not accept the program.",
-            &["Unplug and re-plug the board, close other programs using it, and try again."],
-            saved.as_deref(),
-        ),
+        _ => cancelled_or_failed(outcome, saved.as_deref()),
     })
 }
 
@@ -633,6 +758,46 @@ pub fn load_isp_programmer(
     })
 }
 
+/// Which flashing tool and arguments write `file` (a .bin) to an Uno R4 in bootloader mode.
+pub fn r4_flash_command(
+    variant: &str,
+    port: Option<&str>,
+    file: &Path,
+    r4_dir: &Path,
+) -> Result<(PathBuf, Vec<String>), AppError> {
+    let file = file.to_string_lossy().into_owned();
+    match variant {
+        "minima" => Ok((
+            r4_dir.join("dfu-util.exe"),
+            vec![
+                "--device".into(),
+                "0x2341:0x0069,:0x0369".into(),
+                "-D".into(),
+                file,
+                "-a0".into(),
+                "-Q".into(),
+            ],
+        )),
+        "wifi" => {
+            let port = port
+                .filter(|p| avrdude::valid_port(p))
+                .ok_or_else(|| AppError::new("Choose the serial port of the Uno R4 WiFi."))?;
+            Ok((
+                r4_dir.join("bossac.exe"),
+                vec![
+                    format!("--port={port}"),
+                    "-U".into(),
+                    "-e".into(),
+                    "-w".into(),
+                    file,
+                    "-R".into(),
+                ],
+            ))
+        }
+        _ => Err(AppError::new("Unknown Uno R4 type.")),
+    }
+}
+
 /// Which flashing tool and arguments upload Blink to an Uno R4 in bootloader mode.
 pub fn r4_blink_command(
     variant: &str,
@@ -642,54 +807,25 @@ pub fn r4_blink_command(
     r4_dir: &Path,
 ) -> Result<(PathBuf, Vec<String>), AppError> {
     let ms = check_rate(rate_ms)?;
-    match variant {
-        "minima" => {
-            let file = avrdude::firmware_path(firmware, &format!("blink_r4_minima_{ms}.bin"))?;
-            Ok((
-                r4_dir.join("dfu-util.exe"),
-                vec![
-                    "--device".into(),
-                    "0x2341:0x0069,:0x0369".into(),
-                    "-D".into(),
-                    file.to_string_lossy().into_owned(),
-                    "-a0".into(),
-                    "-Q".into(),
-                ],
-            ))
-        }
-        "wifi" => {
-            let port = port
-                .filter(|p| avrdude::valid_port(p))
-                .ok_or_else(|| AppError::new("Choose the serial port of the Uno R4 WiFi."))?;
-            let file = avrdude::firmware_path(firmware, &format!("blink_r4_wifi_{ms}.bin"))?;
-            Ok((
-                r4_dir.join("bossac.exe"),
-                vec![
-                    format!("--port={port}"),
-                    "-U".into(),
-                    "-e".into(),
-                    "-w".into(),
-                    file.to_string_lossy().into_owned(),
-                    "-R".into(),
-                ],
-            ))
-        }
-        _ => Err(AppError::new("Unknown Uno R4 type.")),
-    }
+    let name = match variant {
+        "minima" => format!("blink_r4_minima_{ms}.bin"),
+        "wifi" => format!("blink_r4_wifi_{ms}.bin"),
+        _ => return Err(AppError::new("Unknown Uno R4 type.")),
+    };
+    let file = avrdude::firmware_path(firmware, &name)?;
+    r4_flash_command(variant, port, &file, r4_dir)
 }
 
-pub fn upload_blink_r4(
-    firmware: &Path,
-    r4_dir: &Path,
-    variant: &str,
-    port: Option<&str>,
-    rate_ms: u32,
+/// Runs dfu-util or bossac and turns the result into plain language.
+fn flash_r4(
+    exe: &Path,
+    args: &[String],
+    success: RepairResult,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(RepairEvent),
 ) -> Result<RepairResult, AppError> {
-    let (exe, args) = r4_blink_command(variant, port, rate_ms, firmware, r4_dir)?;
-    stage(emit, "Uploading the Blink test to the Uno R4...");
-    let (out, exit) = avrdude::run(&exe, &args, cancel, |o| {
+    stage(emit, "Uploading to the Uno R4...");
+    let (out, exit) = avrdude::run(exe, args, cancel, |o| {
         if let avrdude::Out::Line(text) = o {
             emit(RepairEvent::Line { text })
         }
@@ -711,17 +847,7 @@ pub fn upload_blink_r4(
             &["Unplug the board, plug it in again, press reset twice quickly and try again."],
             None,
         ),
-        avrdude::Exit::Success => result(
-            true,
-            Outcome::Ok,
-            "Blink uploaded",
-            "The Uno R4 accepted the program. The LED marked L should now blink once a second.",
-            &[
-                "Press reset once if the board does not start the program by itself.",
-                "If the L LED does not blink, connect an external LED with a 220 ohm resistor between pin 13 (long leg) and GND. If that LED blinks, the board works and only its L LED is damaged.",
-            ],
-            None,
-        ),
+        avrdude::Exit::Success => success,
         avrdude::Exit::Failure => {
             let lo = out.to_ascii_lowercase();
             if lo.contains("no dfu capable") {
@@ -751,6 +877,54 @@ pub fn upload_blink_r4(
             }
         }
     })
+}
+
+pub fn upload_blink_r4(
+    firmware: &Path,
+    r4_dir: &Path,
+    variant: &str,
+    port: Option<&str>,
+    rate_ms: u32,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    let (exe, args) = r4_blink_command(variant, port, rate_ms, firmware, r4_dir)?;
+    let done = result(
+        true,
+        Outcome::Ok,
+        "Blink uploaded",
+        "The Uno R4 accepted the program. The LED marked L should now blink once a second.",
+        &[
+            "Press reset once if the board does not start the program by itself.",
+            "If the L LED does not blink, connect an external LED with a 220 ohm resistor between pin 13 (long leg) and GND. If that LED blinks, the board works and only its L LED is damaged.",
+        ],
+        None,
+    );
+    flash_r4(&exe, &args, done, cancel, emit)
+}
+
+/// Uploads a compiled program (.bin from the code editor) to an Uno R4 in bootloader mode.
+pub fn upload_program_r4(
+    r4_dir: &Path,
+    variant: &str,
+    port: Option<&str>,
+    bin: &Path,
+    cancel: &AtomicBool,
+    emit: &mut dyn FnMut(RepairEvent),
+) -> Result<RepairResult, AppError> {
+    if !bin.is_file() {
+        return Err(AppError::new("The program file to upload is missing."));
+    }
+    let (exe, args) = r4_flash_command(variant, port, bin, r4_dir)?;
+    let done = result(
+        true,
+        Outcome::Ok,
+        "Upload complete",
+        "The Uno R4 accepted the program.",
+        &["Press reset once if the board does not start the program by itself."],
+        None,
+    );
+    flash_r4(&exe, &args, done, cancel, emit)
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sketch-save-as"
+description = "Enables the sketch_save_as command without any pre-configured scope."
+commands.allow = ["sketch_save_as"]
+
+[[permission]]
+identifier = "deny-sketch-save-as"
+description = "Denies the sketch_save_as command without any pre-configured scope."
+commands.deny = ["sketch_save_as"]
