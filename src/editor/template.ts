@@ -22,4 +22,4 @@ void loop() {
   digitalWrite(LED, LOW); // LED is OF
   delay(100); // delay of 100ms
 } // program ends here
-`;
+`.replace(/\r\n/g, "\n"); // same text whatever line endings the checkout uses
