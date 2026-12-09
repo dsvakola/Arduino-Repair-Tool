@@ -178,7 +178,7 @@ function route(f: Board, signal: string, a: Pt, b: Pt): Pt[] {
     }
   }
   if (f.kind === "nano") {
-    const lane: Record<string, number> = { sck: 6, miso: 8, mosi: 10, reset: 12 };
+    const lane: Record<string, number> = { sck: 6.1, miso: 7.75, mosi: 9.4, reset: 11.05 };
     if (signal in lane) {
       const y = fy + lane[signal] * f.scale;
       return [a, { x: fx - 2, y }, { x: b.x, y }, b];

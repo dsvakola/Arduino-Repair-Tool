@@ -1,20 +1,25 @@
-// The sketch a new editor window starts with (also used by New).
+// The sketch a new editor window starts with (also used by New): Vidyasagar Academy's
+// LED_BUILTIN Blink code, which blinks at 100 ms so a fresh upload is easy to see.
 export const DEFAULT_SKETCH = `/*
-  Blink
-  Turns the LED on the board on for one second, then off for one second, repeatedly.
+  Vidyasagar Academy's LED_BUILTIN Blink Code
+  Website: www.vsa.edu.in, Email: softinquiry@vsa.edu.in 
+  This program flashes the LED at a rate of 1 sec
+  **** Note: If your board's LED_BUILTIN is faulty,
+  ********** then connect one external LED between pin-13
+  ********** ground next to it through a 220 ohm resistor
+  ********** and then upload the code
 */
+#define LED 13 // This line is same as: const int LED = 13;
+               // or int LED = 13;
 
-// setup runs once when you press reset or power the board
 void setup() {
-  // initialize the LED pin as an output.
-  pinMode(LED_BUILTIN, OUTPUT);
+  pinMode(LED, OUTPUT);
 }
 
-// loop runs over and over again forever
 void loop() {
-  digitalWrite(LED_BUILTIN, HIGH);  // turn the LED on (HIGH is the voltage level)
-  delay(1000);                      // wait for a second
-  digitalWrite(LED_BUILTIN, LOW);   // turn the LED off by making the voltage LOW
-  delay(1000);                      // wait for a second
-}
+  digitalWrite(LED, HIGH); // LED is ON
+  delay(100); // delay of 100ms
+  digitalWrite(LED, LOW); // LED is OF
+  delay(100); // delay of 100ms
+} // program ends here
 `;
