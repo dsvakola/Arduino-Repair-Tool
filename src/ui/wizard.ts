@@ -19,6 +19,7 @@ import { blinkPanelFor, resultCard } from "./blink";
 import { chipReplacementGuide } from "./chipguide";
 import { busyBox, copyText, emptyUsb, fillBoardSelect, portLabel } from "./common";
 import { showMenu } from "./contextmenu";
+import { CHOOSE_PORT, PORT_PLACEHOLDER } from "./portselect";
 import { setStatus } from "./statusbar";
 import { buildWiringMap, signalName, wiringText } from "./wiringmap";
 
@@ -243,20 +244,28 @@ function notProgrammer(p: PortInfo): string | null {
   return null;
 }
 
+/** Forgets the programmer port and everything learned about it. */
+function resetProgrammer(): void {
+  s.port = "";
+  s.programmerReady = false;
+  s.confirmFlash = false;
+  s.loadResult = null;
+}
+
 function stepProgrammer(): Node[] {
   const usbPorts = usb.ports.filter((p) => notProgrammer(p) === null);
-  if (usbPorts.length === 1 && !s.port) s.port = usbPorts[0].port;
+  // Nothing is chosen for the student. A choice whose board was unplugged is dropped.
+  if (s.port && !usb.ports.some((p) => p.port === s.port && notProgrammer(p) === null)) resetProgrammer();
   const sel = h("select", { id: "wiz-port" });
   sel.dataset.status = "Choose the port of the HEALTHY board that will act as the programmer.";
-  sel.replaceChildren(new Option("Choose the healthy board's port", ""));
+  sel.replaceChildren(new Option(PORT_PLACEHOLDER, ""));
   for (const p of usb.ports) {
     const bad = notProgrammer(p) !== null;
     const o = new Option(portLabel(p) + (bad ? " (cannot be the programmer)" : ""), p.port);
     o.disabled = bad;
     sel.append(o);
   }
-  if (usb.ports.some((p) => p.port === s.port && notProgrammer(p) !== null)) s.port = "";
-  sel.value = usb.ports.some((p) => p.port === s.port) ? s.port : "";
+  sel.value = s.port;
   sel.disabled = s.busy;
   sel.addEventListener("change", () => {
     s.port = sel.value;
@@ -279,6 +288,7 @@ function stepProgrammer(): Node[] {
   if (usb.ports.length > 0 && usbPorts.length === 0)
     out.push(h("p", { cls: "warn" }, "None of the connected boards can be the programmer. Connect a healthy Arduino Uno R3 and press Refresh."));
   if (usbPorts.length > 1) out.push(h("p", { cls: "warn" }, "More than one board is connected. Unplug the faulty board, or make sure the port you choose is the healthy board."));
+  if (!s.port && usbPorts.length > 0) out.push(h("p", { cls: "hint" }, CHOOSE_PORT));
   if (s.busy) {
     out.push(busy("Do not unplug the healthy board until this finishes."));
   } else if (s.programmerReady) {
@@ -548,18 +558,29 @@ async function burn(): Promise<void> {
 
 function stepFinish(): Node[] {
   const sel = h("select", { id: "fin-port" });
-  sel.dataset.status = "Choose the repaired board. The programmer board is never chosen automatically.";
-  fillBoardSelect(sel, usb, s.finishPort, s.port);
+  sel.dataset.status = "Choose the COM port of the repaired board. The programmer board cannot be chosen.";
+  const kept = fillBoardSelect(sel, usb, s.finishPort, s.port);
+  if (kept !== s.finishPort) {
+    // The chosen board was unplugged: never show its result against another port.
+    s.finishPort = kept;
+    s.finish = null;
+  }
   sel.disabled = s.busy;
-  sel.addEventListener("change", () => (s.finishPort = sel.value));
+  sel.addEventListener("change", () => {
+    s.finishPort = sel.value;
+    s.finish = null;
+    setStatus(s.finishPort ? "Press Check repaired board." : CHOOSE_PORT);
+    render();
+  });
   const refresh = h("button", { type: "button", textContent: "Refresh", disabled: s.busy });
   refresh.addEventListener("click", () => void loadPorts().then(render));
-  const check = h("button", { type: "button", cls: "primary", textContent: "Check repaired board", disabled: s.busy });
-  check.dataset.status = "Check that the repaired board shows up and its bootloader answers.";
+  const check = h("button", { type: "button", cls: "primary", textContent: "Check repaired board", disabled: s.busy || !s.finishPort });
+  check.dataset.status = s.finishPort ? "Check that the repaired board shows up and its bootloader answers." : CHOOSE_PORT;
+  if (!s.finishPort) check.title = CHOOSE_PORT;
   check.addEventListener("click", () => void checkRepaired());
   const out: Node[] = [
     h("h2", {}, "Check the repaired board"),
-    h("p", { cls: "hint" }, "Unplug both boards, remove the programming wires, then connect the repaired board to this computer with its own USB cable. The programmer board may stay connected: it is never chosen automatically."),
+    h("p", { cls: "hint" }, "Unplug both boards, remove the programming wires, then connect the repaired board to this computer with its own USB cable. The programmer board may stay connected: it cannot be chosen here."),
     h("div", { cls: "toolbar" }, h("label", { htmlFor: "fin-port" }, "Board"), sel, refresh, check),
   ];
   if (s.busy) out.push(busy());
@@ -573,12 +594,16 @@ function stepFinish(): Node[] {
 }
 
 async function checkRepaired(): Promise<void> {
+  if (!s.finishPort || s.busy) {
+    setStatus(CHOOSE_PORT);
+    return;
+  }
   s.busy = true;
   s.finish = null;
   s.stage = "Checking the repaired board...";
   render();
   try {
-    await runDiagnosis(s.finishPort || null, s.port || null, (e) => {
+    await runDiagnosis(s.finishPort, s.port || null, (e) => {
       if (e.event === "stage") {
         s.stage = e.text;
         setStatus(e.text);

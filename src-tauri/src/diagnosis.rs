@@ -215,45 +215,6 @@ pub fn probe(
     Ok(silent(worst, attempts))
 }
 
-/// One line per connected board, for the "several boards" report.
-pub fn board_line(name: &str, probe: Option<&ProbeResult>, r4: Option<&R4Info>) -> String {
-    if let Some(info) = r4 {
-        return format!(
-            "{name}: Uno R4 {}{}.",
-            if info.variant == "wifi" {
-                "WiFi"
-            } else {
-                "Minima"
-            },
-            if info.bootloader_mode {
-                " in bootloader mode"
-            } else {
-                ", running a program"
-            }
-        );
-    }
-    match probe {
-        Some(p) if p.responded => {
-            let chip = p.chip.as_deref().unwrap_or("unknown chip");
-            let extra = if p.chip.as_deref() == Some("ATmega8") {
-                " (ATmega8 board, uses MiniCore in the IDE)"
-            } else {
-                ""
-            };
-            format!(
-                "{name}: healthy, {chip}{extra}, signature {}.",
-                p.signature.as_deref().unwrap_or("")
-            )
-        }
-        Some(p) if p.outcome == Outcome::PortError => {
-            format!("{name}: port busy (close the Arduino IDE or Serial Monitor).")
-        }
-        Some(p) if p.outcome == Outcome::Cancelled => format!("{name}: check cancelled."),
-        Some(_) => format!("{name}: no bootloader answers (needs the ISP repair)."),
-        None => format!("{name}: not checked."),
-    }
-}
-
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Severity {
@@ -274,7 +235,6 @@ pub enum NextAction {
     CheckWiring,
     ReplaceChip,
     BurnBootloader,
-    ChooseBoard,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -310,40 +270,6 @@ pub fn diagnose_nothing() -> Diagnosis {
             "If a known-good cable and port show nothing, the USB chip or its connection is faulty. The main chip can still be repaired through the ISP repair tab.",
         ],
         NextAction::ChangeCable,
-    )
-}
-
-/// More than one board is connected and none was chosen.
-pub fn diagnose_several(lines: &[String]) -> Diagnosis {
-    let mut steps = lines.to_vec();
-    steps.push(
-        "To repair or upload to one of them, choose it in the Port list (or unplug the others) and press Diagnose again.".into(),
-    );
-    Diagnosis {
-        severity: Severity::Info,
-        title: format!("{} boards are connected", lines.len()),
-        cause: "Each board was checked. Nothing was written to any of them.".into(),
-        steps,
-        next: NextAction::ChooseBoard,
-    }
-}
-
-/// The board the user chose has gone.
-pub fn diagnose_missing(key: &str) -> Diagnosis {
-    let name = if key.starts_with("usb:") {
-        "The selected board"
-    } else {
-        key
-    };
-    d(
-        Severity::Warning,
-        "The selected board is no longer connected",
-        &format!("{name} is not present any more."),
-        &[
-            "Check that the board is still plugged in.",
-            "Press Refresh, choose the board again (or Automatic) and run the check.",
-        ],
-        NextAction::ChooseBoard,
     )
 }
 
@@ -618,14 +544,6 @@ mod tests {
     }
 
     #[test]
-    fn several_boards_are_never_guessed() {
-        let r = diagnose_several(&["COM3: healthy".into(), "COM8: healthy".into()]);
-        assert_eq!(r.next, NextAction::ChooseBoard);
-        assert!(r.title.starts_with("2 boards"));
-        assert_eq!(diagnose_missing("COM9").next, NextAction::ChooseBoard);
-    }
-
-    #[test]
     fn healthy_board() {
         let p = probe_result(true, Outcome::Ok, Some("ATmega328P"));
         let r = diagnose(&port(), Some(&p));
@@ -684,20 +602,6 @@ mod tests {
     fn chip_names() {
         assert_eq!(chip_name("1e9307"), Some("ATmega8"));
         assert_eq!(chip_name("000000"), None);
-    }
-
-    #[test]
-    fn board_lines_name_the_chip() {
-        let mut p = probe_result(true, Outcome::Ok, Some("ATmega8"));
-        p.signature = Some("1E9307".into());
-        assert!(board_line("COM8", Some(&p), None).contains("MiniCore"));
-        let r4 = R4Info {
-            variant: "wifi".into(),
-            bootloader_mode: false,
-        };
-        assert!(board_line("COM12", None, Some(&r4)).contains("Uno R4 WiFi"));
-        let dead = probe_result(false, Outcome::NotInSync, None);
-        assert!(board_line("COM3", Some(&dead), None).contains("ISP"));
     }
 
     #[test]

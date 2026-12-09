@@ -22,13 +22,13 @@
 
       <section class="toolbar" aria-label="Diagnosis controls">
         <label for="port">Port</label>
-        <select id="port" data-status="Choose the board to check, or leave on Automatic when only one board is connected.">
-          <option value="">Automatic (the only board connected)</option>
+        <select id="port" data-status="Choose the COM port of the board to check.">
+          <option value="">Select a COM port...</option>
         </select>
         <button id="refresh" type="button" data-status="Look for connected boards again.">Refresh</button>
-        <button id="diagnose" type="button" class="primary" data-status="Check the USB connection and ask the board's bootloader.">Diagnose board</button>
+        <button id="diagnose" type="button" class="primary" disabled title="Choose a COM port first." data-status="Choose a COM port first.">Diagnose board</button>
         <button id="cancel" type="button" hidden data-status="Stop the check.">Cancel</button>
-        <button id="open-editor" type="button" class="attention" disabled data-status="Write a sketch, verify it and upload it to the board that was checked. Available after a board check.">Write &amp; Upload Code</button>
+        <button id="open-editor" type="button" class="attention" disabled title="Choose a COM port first." data-status="Choose a COM port first.">Write &amp; Upload Code</button>
       </section>
 
       <div id="busy" class="busy" hidden role="status">

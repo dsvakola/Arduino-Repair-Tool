@@ -156,6 +156,9 @@ async fn run_diagnosis(
     exclude: Option<String>,
     on_event: Channel<DiagEvent>,
 ) -> Result<(), AppError> {
+    if port.as_deref().is_none_or(|p| p.trim().is_empty()) {
+        return Err(AppError::new(devices::CHOOSE_PORT));
+    }
     let exe = resource(&app, "avrdude/avrdude.exe")?;
     let conf = resource(&app, "avrdude/avrdude.conf")?;
     let fw = resource(&app, "firmware")?;
@@ -178,63 +181,7 @@ async fn run_diagnosis(
             r4: None,
             diagnosis: diagnosis::diagnose_nothing(),
         };
-        match devices::pick(&usb, port.as_deref(), exclude.as_deref()) {
-            devices::Pick::Nothing => {}
-            devices::Pick::Several(_) => {
-                let tools = diagnosis::Tools {
-                    exe: &exe,
-                    conf: &conf,
-                    firmware: &fw,
-                };
-                let mut lines = Vec::new();
-                for p in usb.ports.iter().filter(|p| p.usb) {
-                    let name = match p.board_guess.as_deref() {
-                        Some(g) => format!("{} ({g})", p.port),
-                        None => p.port.clone(),
-                    };
-                    if exclude
-                        .as_deref()
-                        .is_some_and(|x| x.eq_ignore_ascii_case(&p.port))
-                    {
-                        lines.push(format!("{name}: the programmer board, not checked."));
-                        continue;
-                    }
-                    let r4 = p.board_guess.as_deref().and_then(diagnosis::r4_info);
-                    if r4.is_some() {
-                        lines.push(diagnosis::board_line(&name, None, r4.as_ref()));
-                        continue;
-                    }
-                    let probe = diagnosis::probe(
-                        &tools,
-                        &p.port,
-                        p.board_guess.as_deref(),
-                        &cancel,
-                        stage,
-                        |l| {
-                            let _ = ch.send(DiagEvent::Line { text: l.into() });
-                        },
-                    )?;
-                    let mut named = p.clone();
-                    learn_board(&state, &mut report.usb, &mut named, &probe);
-                    let name = match named.board_guess.as_deref() {
-                        Some(g) => format!("{} ({g})", p.port),
-                        None => name,
-                    };
-                    lines.push(diagnosis::board_line(&name, Some(&probe), None));
-                    if probe.outcome == avrdude::Outcome::Cancelled {
-                        break;
-                    }
-                }
-                for o in &usb.others {
-                    lines.push(format!(
-                        "{}: {}",
-                        o.name,
-                        diagnosis::diagnose_other(o).title
-                    ));
-                }
-                report.diagnosis = diagnosis::diagnose_several(&lines);
-            }
-            devices::Pick::Missing(k) => report.diagnosis = diagnosis::diagnose_missing(&k),
+        match devices::pick(&usb, port.as_deref(), exclude.as_deref())? {
             devices::Pick::Other(dev) => {
                 if dev.kind == devices::OtherKind::R4MinimaBootloader && dev.problem == 0 {
                     report.r4 = Some(diagnosis::R4Info {
@@ -315,6 +262,7 @@ async fn run_isp_test(
             conf: &conf,
             firmware: &fw,
         };
+        devices::require_port(&port)?;
         isp::test_target(&tools, &target_id, &port, &cancel, |l| {
             let _ = ch.send(IspEvent::Line { text: l.into() });
         })
@@ -364,6 +312,7 @@ async fn run_burn(
             conf: &conf,
             firmware: &fw,
         };
+        devices::require_port(&port)?;
         let req = repair::BurnRequest {
             target_id: &target_id,
             port: &port,
@@ -405,6 +354,7 @@ async fn run_blink(
             conf: &conf,
             firmware: &fw,
         };
+        devices::require_port(&port)?;
         let req = repair::BlinkRequest {
             port: &port,
             signature: &signature,
@@ -436,6 +386,12 @@ async fn run_blink_r4(
     let cancel = state.cancel.clone();
     let ch = on_event.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        // The Minima in bootloader mode has no COM port; every other case needs the chosen one.
+        match port.as_deref() {
+            Some(p) => devices::require_port(p)?,
+            None if variant == "minima" => {}
+            None => return Err(AppError::new(devices::CHOOSE_PORT)),
+        }
         repair::upload_blink_r4(&fw, &r4, &variant, port.as_deref(), &cancel, &mut |e| {
             let _ = ch.send(e);
         })
@@ -465,6 +421,7 @@ async fn load_isp_programmer(
             conf: &conf,
             firmware: &fw,
         };
+        devices::require_port(&port)?;
         repair::load_isp_programmer(&tools, &port, &cancel, &mut |e| {
             let _ = ch.send(e);
         })
@@ -493,6 +450,7 @@ async fn check_isp_programmer(
             conf: &conf,
             firmware: &fw,
         };
+        devices::require_port(&port)?;
         isp::programmer_ready(&tools, &port, &cancel, |_| {})
     })
     .await
@@ -994,6 +952,10 @@ async fn upload_sketch(
             let mut emit = |e: editor::EditorEvent| {
                 let _ = ch.send(e);
             };
+            // The checked board must still be on the port shown in the editor.
+            if let Some((port, ..)) = &avr {
+                devices::require_port(port)?;
+            }
             let built =
                 compile_for_editor(board, &name, &text, source.as_deref(), &cancel, &mut emit)?;
             let (Some(program), true) = (built.program, built.result.success) else {

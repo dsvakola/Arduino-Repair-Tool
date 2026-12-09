@@ -1,4 +1,5 @@
 import { cancelAvrdude, type OtherDevice, type PortInfo, type UsbState } from "../api";
+import { keptSelection, PORT_PLACEHOLDER } from "./portselect";
 import { setStatus } from "./statusbar";
 
 const OTHER_LABEL: Record<OtherDevice["kind"], string> = {
@@ -18,18 +19,31 @@ export function otherLabel(o: OtherDevice): string {
   return OTHER_LABEL[o.kind];
 }
 
-/** Fills a board selector with "Automatic", every port and every board without a port. */
+/**
+ * Fills a board selector with a "Select a COM port..." placeholder, every port and every
+ * board without a port. Nothing is preselected: `keep` (the student's own earlier choice)
+ * stays selected only while that board is still connected. The programmer board cannot be
+ * chosen. Returns the value now selected.
+ */
 export function fillBoardSelect(
   sel: HTMLSelectElement,
   usb: UsbState,
   keep: string,
   programmerPort?: string,
-): void {
-  sel.replaceChildren(new Option("Automatic (the only board connected)", ""));
-  for (const p of usb.ports) sel.append(new Option(portLabel(p, programmerPort), p.port));
+): string {
+  sel.replaceChildren(new Option(PORT_PLACEHOLDER, ""));
+  for (const p of usb.ports) {
+    const o = new Option(portLabel(p, programmerPort), p.port);
+    o.disabled = p.port === programmerPort;
+    sel.append(o);
+  }
   for (const o of usb.others) sel.append(new Option(otherLabel(o), o.key));
-  const keys = [...usb.ports.map((p) => p.port), ...usb.others.map((o) => o.key)];
-  sel.value = keys.includes(keep) ? keep : "";
+  const keys = [
+    ...usb.ports.filter((p) => p.port !== programmerPort).map((p) => p.port),
+    ...usb.others.map((o) => o.key),
+  ];
+  sel.value = keptSelection(keep, keys);
+  return sel.value;
 }
 
 export const emptyUsb = (): UsbState => ({ ports: [], others: [] });

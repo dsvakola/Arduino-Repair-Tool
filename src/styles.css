@@ -2,6 +2,7 @@
   --bg: #f4f6f8; --fg: #1d2733; --muted: #5a6877; --panel: #ffffff; --line: #c9d1da;
   --bar: #e3e8ee; --accent: #0b6bcb; --accent-fg: #ffffff;
   --ok: #1a7f37; --warn: #9a6700; --err: #c62828; --info: #0b6bcb;
+  --off-bg: #dde1e6; --off-fg: #4f5965; --off-line: #b8c0c9;
   font-family: "Segoe UI", sans-serif; font-size: 15px; color: var(--fg); background: var(--bg);
 }
 @media (prefers-color-scheme: dark) {
@@ -9,6 +10,7 @@
     --bg: #1b2128; --fg: #e6ebf0; --muted: #9aa7b5; --panel: #232b34; --line: #36404b;
     --bar: #252d36; --accent: #4c9aff; --accent-fg: #0b1624;
     --ok: #4ac26b; --warn: #e3b341; --err: #ff6b6b; --info: #4c9aff;
+    --off-bg: #2b3139; --off-fg: #98a3af; --off-line: #3e4751;
   }
 }
 * { box-sizing: border-box; }
@@ -23,12 +25,14 @@ select, button { font: inherit; padding: 6px 12px; border: 1px solid var(--line)
 select { min-width: 240px; }
 button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: 0.55; cursor: default; }
 button.attention { background: #c0392b; border-color: #c0392b; color: #ffffff; font-weight: 600; }
 button.attention:hover:not(:disabled) { background: #a93226; border-color: #a93226; }
 button.attention:focus-visible { outline-color: #c0392b; }
-button.attention:disabled { background: #f6d5d1; border-color: #e8a9a2; color: #8a2b22; font-weight: 600; opacity: 1; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+/* Disabled controls are plainly grey, with readable text, for every button style. */
+button:disabled, button.primary:disabled, button.attention:disabled, select:disabled {
+  background: var(--off-bg); border-color: var(--off-line); color: var(--off-fg); opacity: 1; cursor: not-allowed;
+}
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .busy { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; color: var(--muted); }
 .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }

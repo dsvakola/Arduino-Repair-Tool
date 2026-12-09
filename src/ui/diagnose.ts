@@ -11,6 +11,7 @@ import {
 import { blinkPanelFor } from "./blink";
 import { copyText, fillBoardSelect, otherLabel, portLabel } from "./common";
 import { showMenu } from "./contextmenu";
+import { CHOOSE_PORT, diagnoseControls } from "./portselect";
 import { setStatus } from "./statusbar";
 
 const NEXT_TEXT: Record<NextAction, string> = {
@@ -22,11 +23,17 @@ const NEXT_TEXT: Record<NextAction, string> = {
   checkWiring: "",
   replaceChip: "",
   burnBootloader: "",
-  chooseBoard: "Next: choose the board in the Port list, or unplug the other boards, then run the check again.",
 };
+
+const DIAGNOSE_HINT = "Check the USB connection and ask the board's bootloader.";
+const EDITOR_HINT = "Write a sketch, verify it and upload it to the board that was checked.";
+const EDITOR_NEEDS_CHECK = "Run Diagnose board for this port first.";
 
 let log: string[] = [];
 let lastReport: DiagReport | null = null;
+/** The selection the result and log on screen belong to (null when nothing is shown). */
+let shownFor: string | null = null;
+let busy = false;
 
 function el<T extends HTMLElement>(sel: string): T {
   const e = document.querySelector<T>(sel);
@@ -85,8 +92,45 @@ function editorTargetOf(r: DiagReport): EditorTarget {
   };
 }
 
+const selectedPort = (): string => el<HTMLSelectElement>("#port").value;
+
+/** Enables Diagnose and "Write & Upload Code" only for a port the student chose. */
+function updateControls(): void {
+  const selected = selectedPort();
+  const c = diagnoseControls(selected, busy, lastReport ? shownFor : null);
+  const diag = el<HTMLButtonElement>("#diagnose");
+  const editor = el<HTMLButtonElement>("#open-editor");
+  diag.disabled = !c.diagnose;
+  editor.disabled = !c.editor;
+  const diagHint = selected === "" ? CHOOSE_PORT : DIAGNOSE_HINT;
+  const editorHint = selected === "" ? CHOOSE_PORT : c.editor ? EDITOR_HINT : EDITOR_NEEDS_CHECK;
+  diag.title = selected === "" ? CHOOSE_PORT : "";
+  diag.dataset.status = diagHint;
+  editor.title = c.editor ? "" : editorHint;
+  editor.dataset.status = editorHint;
+  el<HTMLSelectElement>("#port").disabled = busy;
+  el<HTMLButtonElement>("#refresh").disabled = busy;
+}
+
+/** Removes the result and log, so a check is never shown against another port. */
+function clearResult(): void {
+  lastReport = null;
+  shownFor = null;
+  log = [];
+  el<HTMLElement>("#log-text").textContent = "";
+  const card = el<HTMLElement>("#result");
+  card.hidden = true;
+  card.replaceChildren();
+}
+
+/** Clears a result that no longer belongs to the selected port, then updates the buttons. */
+function syncSelection(): void {
+  if (shownFor !== null && shownFor !== selectedPort()) clearResult();
+  updateControls();
+}
+
 async function openCodeEditor(): Promise<void> {
-  if (!lastReport) return;
+  if (!lastReport || shownFor !== selectedPort() || busy) return;
   try {
     await openEditor(editorTargetOf(lastReport));
     setStatus("Code editor opened.");
@@ -95,30 +139,46 @@ async function openCodeEditor(): Promise<void> {
   }
 }
 
-function fillPorts(usb: UsbState, keep: string): void {
-  fillBoardSelect(el<HTMLSelectElement>("#port"), usb, keep);
+function fillPorts(usb: UsbState, keep: string): string {
+  return fillBoardSelect(el<HTMLSelectElement>("#port"), usb, keep);
 }
 
 async function refreshPorts(): Promise<void> {
-  const sel = el<HTMLSelectElement>("#port");
+  if (busy) return;
+  if (el<HTMLElement>("#result").querySelector(".busy-box")) {
+    setStatus("Wait for the upload to finish, then press Refresh.");
+    return;
+  }
+  const before = selectedPort();
   try {
     const usb = await detectUsbState();
-    fillPorts(usb, sel.value);
+    const now = fillPorts(usb, before);
+    syncSelection();
     const n = usb.ports.filter((p) => p.usb).length + usb.others.length;
-    setStatus(n === 0 ? "No board found. Connect a board and press Refresh." : `${n} board(s) found.`);
+    if (before !== "" && now === "") {
+      setStatus(`${before.startsWith("usb:") ? "The selected board" : before} is not connected any more. ${CHOOSE_PORT}`);
+    } else if (n === 0) {
+      setStatus("No board found. Connect a board and press Refresh.");
+    } else {
+      setStatus(now === "" ? `${n} board(s) found. ${CHOOSE_PORT}` : `${n} board(s) found.`);
+    }
   } catch (e) {
+    syncSelection();
     setStatus(String(e));
   }
 }
 
 async function diagnose(): Promise<void> {
-  const btn = el<HTMLButtonElement>("#diagnose");
+  const port = selectedPort();
+  if (port === "" || busy) {
+    setStatus(CHOOSE_PORT);
+    return;
+  }
   const cancel = el<HTMLButtonElement>("#cancel");
-  const port = el<HTMLSelectElement>("#port").value || null;
-  log = [];
-  el<HTMLElement>("#log-text").textContent = "";
-  el<HTMLElement>("#result").hidden = true;
-  btn.disabled = true;
+  clearResult();
+  shownFor = port;
+  busy = true;
+  updateControls();
   cancel.hidden = false;
   el<HTMLElement>("#busy").hidden = false;
   try {
@@ -132,8 +192,7 @@ async function diagnose(): Promise<void> {
       } else {
         lastReport = e.report;
         renderReport(e.report);
-        el<HTMLButtonElement>("#open-editor").disabled = false;
-        fillPorts(e.report.usb, port ?? "");
+        fillPorts(e.report.usb, port);
         setStatus(`Diagnosis finished: ${e.report.diagnosis.title}`);
       }
     });
@@ -144,15 +203,28 @@ async function diagnose(): Promise<void> {
     card.className = "card sev-error";
     card.replaceChildren(text("h2", "The check could not run"), text("p", String(err), "cause"));
   } finally {
-    btn.disabled = false;
+    busy = false;
     cancel.hidden = true;
     el<HTMLElement>("#busy").hidden = true;
+    syncSelection();
   }
 }
 
 export function initDiagnose(): void {
   el<HTMLButtonElement>("#diagnose").addEventListener("click", () => void diagnose());
   el<HTMLButtonElement>("#refresh").addEventListener("click", () => void refreshPorts());
+  const portSel = el<HTMLSelectElement>("#port");
+  portSel.addEventListener("change", () => {
+    // A Blink upload from the result card is still running: keep its board selected.
+    if (shownFor !== null && el<HTMLElement>("#result").querySelector(".busy-box")) {
+      portSel.value = shownFor;
+      setStatus("Wait for the upload to finish before choosing another port.");
+      return;
+    }
+    syncSelection();
+    const label = portSel.selectedOptions[0]?.textContent ?? "";
+    setStatus(portSel.value === "" ? CHOOSE_PORT : `${label} selected. Press Diagnose board.`);
+  });
   el<HTMLButtonElement>("#open-editor").addEventListener("click", () => void openCodeEditor());
   el<HTMLButtonElement>("#cancel").addEventListener("click", () => {
     setStatus("Cancelling...");

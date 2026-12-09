@@ -72,8 +72,7 @@ export type NextAction =
   | "closeOtherPrograms"
   | "checkWiring"
   | "replaceChip"
-  | "burnBootloader"
-  | "chooseBoard";
+  | "burnBootloader";
 
 export interface Diagnosis {
   severity: Severity;

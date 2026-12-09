@@ -1,5 +1,6 @@
 //! Detects what Windows sees when an Arduino board is plugged in.
 
+use crate::error::AppError;
 use serde::Serialize;
 
 /// One USB or serial device relevant to Arduino boards, as reported by Windows.
@@ -187,43 +188,74 @@ pub fn is_relevant(hardware_id: &str, is_port: bool, problem: u32) -> bool {
 pub enum Pick {
     Port(PortInfo),
     Other(OtherDevice),
-    /// Nothing usable is connected.
-    Nothing,
-    /// Automatic choice is impossible: more than one board is connected.
-    Several(usize),
-    /// The port the user chose is no longer present.
-    Missing(String),
 }
 
-/// Chooses the board to check: the one the user selected, or the only board present.
-/// `exclude` is a port that must never be chosen automatically (the programmer board).
-pub fn pick(state: &UsbState, wanted: Option<&str>, exclude: Option<&str>) -> Pick {
-    if let Some(w) = wanted.filter(|w| !w.is_empty()) {
-        if let Some(p) = state.ports.iter().find(|p| p.port.eq_ignore_ascii_case(w)) {
-            return Pick::Port(p.clone());
-        }
-        if let Some(o) = state.others.iter().find(|o| o.key == w) {
-            return Pick::Other(o.clone());
-        }
-        return Pick::Missing(w.to_string());
+/// Shown whenever a command is asked to work without a port the user chose.
+pub const CHOOSE_PORT: &str = "Select a COM port first.";
+
+fn gone(key: &str) -> AppError {
+    let name = if key.starts_with("usb:") {
+        "The selected board"
+    } else {
+        key
+    };
+    AppError::new(format!(
+        "{name} is not connected any more. Press Refresh and select a COM port again."
+    ))
+}
+
+/// The board the user selected. There is no automatic choice: an empty selection, a port
+/// that is not present and the programmer board (`exclude`) are refused.
+pub fn pick(
+    state: &UsbState,
+    wanted: Option<&str>,
+    exclude: Option<&str>,
+) -> Result<Pick, AppError> {
+    let w = wanted
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .ok_or_else(|| AppError::new(CHOOSE_PORT))?;
+    if exclude.is_some_and(|x| x.eq_ignore_ascii_case(w)) {
+        return Err(AppError::new(
+            "This is the programmer board. Select the port of the board that was repaired.",
+        ));
     }
-    let ports: Vec<&PortInfo> = state
+    if let Some(p) = state.ports.iter().find(|p| p.port.eq_ignore_ascii_case(w)) {
+        return Ok(Pick::Port(p.clone()));
+    }
+    if let Some(o) = state.others.iter().find(|o| o.key == w) {
+        return Ok(Pick::Other(o.clone()));
+    }
+    Err(gone(w))
+}
+
+/// Checks that `port` was chosen and is a serial port present in `state`.
+pub fn check_port(state: &UsbState, port: &str) -> Result<(), AppError> {
+    let port = port.trim();
+    if port.is_empty() {
+        return Err(AppError::new(CHOOSE_PORT));
+    }
+    if state
         .ports
         .iter()
-        .filter(|p| p.usb)
-        .filter(|p| exclude.is_none_or(|x| !p.port.eq_ignore_ascii_case(x)))
-        .collect();
-    match (ports.len(), state.others.len()) {
-        (0, 0) => Pick::Nothing,
-        (1, 0) => Pick::Port(ports[0].clone()),
-        (0, 1) => Pick::Other(state.others[0].clone()),
-        (a, b) => Pick::Several(a + b),
+        .any(|p| p.port.eq_ignore_ascii_case(port))
+    {
+        Ok(())
+    } else {
+        Err(gone(port))
     }
+}
+
+/// Checks `port` against the boards connected right now.
+pub fn require_port(port: &str) -> Result<(), AppError> {
+    if port.trim().is_empty() {
+        return Err(AppError::new(CHOOSE_PORT));
+    }
+    check_port(&detect()?, port)
 }
 
 #[cfg(windows)]
 pub fn enumerate() -> Result<Vec<RawDevice>, crate::error::AppError> {
-    use crate::error::AppError;
     use windows::Win32::Devices::DeviceAndDriverInstallation::*;
     use windows::core::PCWSTR;
 
@@ -442,35 +474,59 @@ mod tests {
         assert_eq!(s.ports[0].port, "COM3");
     }
 
+    fn err(r: Result<Pick, AppError>) -> String {
+        match r {
+            Err(e) => e.to_string(),
+            Ok(p) => panic!("expected an error, got {p:?}"),
+        }
+    }
+
     #[test]
-    fn automatic_pick_never_guesses_between_boards() {
-        let s = classify(&[
-            port("Communications Port (COM1)", "ACPI\\PNP0501"),
-            port("Arduino Uno (COM5)", "USB\\VID_2341&PID_0043"),
+    fn pick_never_chooses_a_board_by_itself() {
+        let one = classify(&[
+            port("Communications Port (COM1)", r"ACPI\PNP0501"),
+            port("Arduino Uno (COM5)", r"USB\VID_2341&PID_0043"),
         ]);
-        // The built-in COM1 is ignored; the only board is chosen.
-        assert!(matches!(pick(&s, None, None), Pick::Port(p) if p.port == "COM5"));
+        // Even with only one board connected, nothing is chosen for the user.
+        assert_eq!(err(pick(&one, None, None)), CHOOSE_PORT);
+        assert_eq!(err(pick(&one, Some(""), None)), CHOOSE_PORT);
+        assert_eq!(err(pick(&one, Some("  "), None)), CHOOSE_PORT);
+        assert_eq!(err(pick(&UsbState::default(), None, None)), CHOOSE_PORT);
+        assert!(matches!(pick(&one, Some("com5"), None), Ok(Pick::Port(p)) if p.port == "COM5"));
+    }
+
+    #[test]
+    fn pick_refuses_unknown_ports_and_the_programmer() {
         let two = classify(&[
-            port("Arduino Uno (COM5)", "USB\\VID_2341&PID_0043"),
-            port("USB-SERIAL CH340 (COM7)", "USB\\VID_1A86&PID_7523"),
+            port("Arduino Uno (COM5)", r"USB\VID_2341&PID_0043"),
+            port("USB-SERIAL CH340 (COM7)", r"USB\VID_1A86&PID_7523"),
         ]);
-        assert_eq!(pick(&two, None, None), Pick::Several(2));
-        // The programmer board is excluded, so the repaired board is chosen.
-        assert!(matches!(pick(&two, None, Some("COM5")), Pick::Port(p) if p.port == "COM7"));
+        assert!(err(pick(&two, Some("COM9"), None)).contains("COM9 is not connected"));
+        assert!(err(pick(&two, Some("COM5"), Some("COM5"))).contains("programmer board"));
         assert!(
-            matches!(pick(&two, Some("COM5"), Some("COM5")), Pick::Port(p) if p.port == "COM5")
+            matches!(pick(&two, Some("COM7"), Some("COM5")), Ok(Pick::Port(p)) if p.port == "COM7")
         );
-        assert_eq!(pick(&two, Some("COM9"), None), Pick::Missing("COM9".into()));
-        assert_eq!(pick(&UsbState::default(), None, None), Pick::Nothing);
+        assert!(err(pick(&two, Some("usb:gone:0"), None)).starts_with("The selected board"));
+    }
+
+    #[test]
+    fn check_port_needs_a_present_port() {
+        let s = classify(&[port("Arduino Uno (COM5)", r"USB\VID_2341&PID_0043")]);
+        assert!(check_port(&s, "COM5").is_ok());
+        assert!(check_port(&s, "com5").is_ok());
+        assert_eq!(check_port(&s, "").unwrap_err().to_string(), CHOOSE_PORT);
+        assert!(check_port(&s, "COM13").is_err());
+        assert_eq!(require_port(" ").unwrap_err().to_string(), CHOOSE_PORT);
+        assert!(require_port("COM250").is_err());
     }
 
     #[test]
     fn other_devices_can_be_picked_by_key() {
-        let s = classify(&[other("R4", "USB\\VID_2341&PID_0369", 0)]);
-        assert!(matches!(pick(&s, None, None), Pick::Other(_)));
+        let s = classify(&[other("R4", r"USB\VID_2341&PID_0369", 0)]);
+        assert_eq!(err(pick(&s, None, None)), CHOOSE_PORT);
         assert!(matches!(
             pick(&s, Some("usb:r4MinimaBootloader:0"), None),
-            Pick::Other(_)
+            Ok(Pick::Other(_))
         ));
     }
 
