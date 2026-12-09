@@ -200,24 +200,22 @@ export function runBlink(
   signature: string,
   programmer: string,
   baud: number,
-  rateMs: number,
   backup: boolean,
   onEvent: (e: RepairEvent) => void,
 ): Promise<void> {
   const channel = new Channel<RepairEvent>();
   channel.onmessage = onEvent;
-  return invoke<void>("run_blink", { port, signature, programmer, baud, rateMs, backup, onEvent: channel });
+  return invoke<void>("run_blink", { port, signature, programmer, baud, backup, onEvent: channel });
 }
 
 export function runBlinkR4(
   variant: string,
   port: string | null,
-  rateMs: number,
   onEvent: (e: RepairEvent) => void,
 ): Promise<void> {
   const channel = new Channel<RepairEvent>();
   channel.onmessage = onEvent;
-  return invoke<void>("run_blink_r4", { variant, port, rateMs, onEvent: channel });
+  return invoke<void>("run_blink_r4", { variant, port, onEvent: channel });
 }
 
 /** The diagnosed board handed to the code editor. */

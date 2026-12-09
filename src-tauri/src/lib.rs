@@ -336,7 +336,6 @@ async fn run_blink(
     signature: String,
     programmer: String,
     baud: u32,
-    rate_ms: u32,
     backup: bool,
     on_event: Channel<repair::RepairEvent>,
 ) -> Result<(), AppError> {
@@ -358,7 +357,6 @@ async fn run_blink(
             signature: &signature,
             programmer: &programmer,
             baud,
-            rate_ms,
             backup_dir: dir.as_deref(),
         };
         repair::upload_blink(&tools, &req, &cancel, &mut |e| {
@@ -377,7 +375,6 @@ async fn run_blink_r4(
     state: State<'_, JobState>,
     variant: String,
     port: Option<String>,
-    rate_ms: u32,
     on_event: Channel<repair::RepairEvent>,
 ) -> Result<(), AppError> {
     let fw = resource(&app, "firmware")?;
@@ -386,17 +383,9 @@ async fn run_blink_r4(
     let cancel = state.cancel.clone();
     let ch = on_event.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        repair::upload_blink_r4(
-            &fw,
-            &r4,
-            &variant,
-            port.as_deref(),
-            rate_ms,
-            &cancel,
-            &mut |e| {
-                let _ = ch.send(e);
-            },
-        )
+        repair::upload_blink_r4(&fw, &r4, &variant, port.as_deref(), &cancel, &mut |e| {
+            let _ = ch.send(e);
+        })
     })
     .await
     .map_err(|e| AppError::new(format!("The upload stopped unexpectedly: {e}")))??;

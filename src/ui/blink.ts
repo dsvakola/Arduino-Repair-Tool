@@ -56,14 +56,9 @@ export function resultCard(r: RepairResult): HTMLElement {
   return card;
 }
 
-/** Blink rates offered, in ms, with their labels. Must match BLINK_RATES in repair.rs. */
-const BLINK_RATES: [number, string][] = [
-  [100, "Fast: 100 ms on, 100 ms off"],
-  [1000, "Normal: 1 second on, 1 second off"],
-  [5000, "Slow: 5 seconds on, 5 seconds off"],
-];
-
-const rateText = (ms: number): string => BLINK_RATES.find(([m]) => m === ms)?.[1] ?? `${ms} ms`;
+/** A new board usually comes with the 1 second Blink, so the test blinks fast (BLINK_MS in
+ *  repair.rs): a fast blink proves the new program was really uploaded. */
+const BLINK_TEXT = "The LED on pin 13 will blink fast: 100 ms on, 100 ms off.";
 
 /** The Blink panel that fits a diagnosis report, or null when none applies. */
 export function blinkPanelFor(r: DiagReport): HTMLElement | null {
@@ -76,7 +71,7 @@ export function blinkPanelFor(r: DiagReport): HTMLElement | null {
     return repairPanel(
       `This replaces the program on ${where}. The Uno R4 cannot save a backup of its program first.`,
       false,
-      (on, _backup, rate) => runBlinkR4(variant, port, rate, on),
+      (on) => runBlinkR4(variant, port, on),
     );
   }
   const p = r.probe;
@@ -91,47 +86,30 @@ export function blinkPanel(t: BlinkTarget): HTMLElement {
   return repairPanel(
     `This replaces the program on the board at ${t.port}.`,
     true,
-    (on, backup, rate) => runBlink(t.port, t.signature, t.programmer, t.baud, rate, backup, on),
+    (on, backup) => runBlink(t.port, t.signature, t.programmer, t.baud, backup, on),
   );
 }
 
 function repairPanel(
   warning: string,
   canBackup: boolean,
-  start: (on: (e: RepairEvent) => void, backup: boolean, rate: number) => Promise<void>,
+  start: (on: (e: RepairEvent) => void, backup: boolean) => Promise<void>,
 ): HTMLElement {
   const box = el("div", "blink-panel");
   const area = el("div");
   box.append(area);
   let backup = true;
-  let rate = 1000;
   const showStart = () => {
-    const rates = el("fieldset", "rates");
-    rates.append(el("legend", undefined, "Blink rate of the LED on pin 13"));
-    for (const [ms, text] of BLINK_RATES) {
-      const rb = el("input");
-      rb.type = "radio";
-      rb.name = "blink-rate";
-      rb.checked = ms === rate;
-      rb.addEventListener("change", () => {
-        rate = ms;
-        setStatus(`Blink rate: ${text}.`);
-      });
-      const label = el("label", "choice");
-      label.append(rb, el("span", undefined, text));
-      label.dataset.status = `The LED will be on for ${ms} ms, then off for ${ms} ms.`;
-      rates.append(label);
-    }
-    const b = el("button", "primary", "Upload Blink test");
+    const b = el("button", "primary", "Upload Blink test (100 ms)");
     b.type = "button";
-    b.dataset.status = "Make the LED on pin 13 blink to prove the board runs a program.";
+    b.dataset.status = "Make the LED on pin 13 blink fast to prove the new program was uploaded.";
     b.addEventListener("click", showConfirm);
-    area.replaceChildren(rates, b);
+    area.replaceChildren(el("p", "hint", BLINK_TEXT), b);
   };
   const showConfirm = () => {
     const card = el("div", "card sev-warning");
     card.append(el("p", undefined, warning));
-    card.append(el("p", undefined, `Blink rate: ${rateText(rate)}.`));
+    card.append(el("p", undefined, BLINK_TEXT));
     if (canBackup) {
       const cb = el("input");
       cb.type = "checkbox";
@@ -169,7 +147,7 @@ function repairPanel(
         } else if (e.event === "done") {
           result = e.result;
         }
-      }, backup, rate);
+      }, backup);
     } catch (err) {
       setStatus(String(err));
       area.replaceChildren(el("p", "msg", String(err)));
@@ -183,7 +161,7 @@ function repairPanel(
       const r: RepairResult = result;
       setStatus(r.title);
       area.replaceChildren(resultCard(r));
-      const again = el("button", undefined, r.success ? "Upload again at another rate" : "Try again");
+      const again = el("button", undefined, r.success ? "Upload again" : "Try again");
       again.type = "button";
       again.addEventListener("click", showStart);
       area.append(again);

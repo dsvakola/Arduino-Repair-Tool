@@ -529,7 +529,7 @@ Device signature = 1E 95 0F (ATmega328P, ATA6614Q, LGT8F328P)
             "optiboot_atmega328.hex",
             "optiboot_flash_atmega8_UART0_115200_16000000L_B5.hex",
             "arduinoisp_uno.hex",
-            "blink_uno_1000.hex",
+            "blink_uno_100.hex",
         ] {
             assert!(firmware_path(&fw, f).is_ok(), "{f}");
         }

@@ -102,5 +102,3 @@ dialog.about button.primary { margin-top: 14px; }
 .guide summary { cursor: pointer; font-weight: 600; font-size: 17px; margin-bottom: 8px; }
 .guide ol { margin: 0; padding-left: 22px; }
 .guide li { margin-bottom: 6px; }
-.rates { border: none; padding: 0; margin: 0 0 10px; }
-.rates legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
