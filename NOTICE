@@ -51,5 +51,9 @@ Tauri (MIT or Apache-2.0), the Rust standard library and the crates it depends o
 projects and in the source packages of each crate.
 
 ------------------------------------------------------------------------------
-Arduino is a trademark of its owners. This program is an independent utility and
-is not affiliated with or endorsed by Arduino.
+Trademarks
+Arduino is a registered trademark of its respective owner. Arduino Repair Tool
+is independent software by Vidyasagar Academy for Arduino boards. It is not
+affiliated with, sponsored or endorsed by Arduino; the word Arduino in its name
+only says which boards it works with. ATmega and AVR are trademarks of Microchip
+Technology Inc. All other trademarks belong to their respective owners.

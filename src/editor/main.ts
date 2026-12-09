@@ -20,6 +20,7 @@ import {
   type SketchFile,
   type UsbState,
 } from "../api";
+import { initHelpKey, openHelp } from "../help/help";
 import { initContextMenus, showMenu, type MenuItem } from "../ui/contextmenu";
 import { editorPortPresent, portKeys } from "../ui/portselect";
 import { watchPorts } from "../ui/portwatch";
@@ -674,6 +675,8 @@ async function init(): Promise<void> {
 
   el<HTMLButtonElement>("#ed-verify").addEventListener("click", () => void run("verify"));
   el<HTMLButtonElement>("#ed-upload").addEventListener("click", () => void run("upload"));
+  el<HTMLButtonElement>("#ed-help").addEventListener("click", () => void openHelp("editor"));
+  initHelpKey(() => "editor");
   el<HTMLButtonElement>("#ed-cancel").addEventListener("click", () => {
     setStatus("Cancelling...");
     void cancelEditorJob();

@@ -1,4 +1,5 @@
 import { appInfo } from "./api";
+import { initHelpKey, openHelp } from "./help/help";
 import { initAbout } from "./ui/about";
 import { initContextMenus } from "./ui/contextmenu";
 import { initDiagnose } from "./ui/diagnose";
@@ -10,6 +11,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   initContextMenus();
   initDiagnose();
   initAbout();
+  // F1 opens the Help at the part that belongs to the tab on screen.
+  const ispOpen = () => document.querySelector("#tab-isp")?.getAttribute("aria-selected") === "true";
+  initHelpKey(() => (ispOpen() ? "how" : undefined));
+  document.querySelector("#help-btn")?.addEventListener("click", () => void openHelp(ispOpen() ? "how" : undefined));
   void initWizard();
   const tabs = [
     ["#tab-diagnose", "#view-diagnose"],

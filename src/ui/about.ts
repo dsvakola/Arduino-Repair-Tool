@@ -1,4 +1,6 @@
+import appIconUrl from "../assets/app-icon.svg";
 import logoUrl from "../assets/logo.png";
+import { TRADEMARKS } from "./legal";
 import { appInfo, getNotice, openLink } from "../api";
 import { setStatus } from "./statusbar";
 
@@ -47,8 +49,12 @@ async function build(): Promise<HTMLDialogElement> {
   logo.width = 96;
   logo.height = 96;
 
-  const title = el("h2", undefined, "Arduino Repair Tool");
+  const title = el("h2", "app-title about-title");
   title.id = "about-title";
+  const icon = el("img");
+  icon.src = appIconUrl;
+  icon.alt = "";
+  title.append(icon, "Arduino Repair Tool");
 
   const links = el("div", "about-links");
   const row = (label: string, link: HTMLElement): HTMLElement => {
@@ -74,9 +80,10 @@ async function build(): Promise<HTMLDialogElement> {
     logo,
     title,
     el("p", "about-version", info.version ? `Version ${info.version}` : ""),
-    el("p", undefined, "Diagnoses faulty Arduino boards and repairs them: burns bootloaders through a healthy board used as an ISP programmer and uploads a Blink test."),
+    el("p", undefined, "Diagnoses and repairs Arduino boards: checks the USB connection and the bootloader, burns a new bootloader through a healthy Uno R3 used as an ISP programmer, uploads a Blink test, and writes and uploads your own sketches."),
     developers(),
     links,
+    el("p", "about-legal", TRADEMARKS),
     notice,
     close,
   );

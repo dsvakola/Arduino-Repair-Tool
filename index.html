@@ -10,8 +10,11 @@
   <body>
     <main id="content">
       <header class="top">
-        <h1>Arduino Repair Tool</h1>
-        <button id="about-btn" type="button" data-status="About Arduino Repair Tool, version and credits.">About</button>
+        <h1 class="app-title"><img src="/src/assets/app-icon.svg" alt="" />Arduino Repair Tool</h1>
+        <div class="top-btns">
+          <button id="help-btn" type="button" title="Help (F1)" data-status="Open the Help: how to diagnose and repair a board (F1).">Help</button>
+          <button id="about-btn" type="button" data-status="About Arduino Repair Tool, version and credits.">About</button>
+        </div>
       </header>
       <nav class="tabs" role="tablist">
         <button id="tab-diagnose" type="button" role="tab" aria-selected="true" data-status="Check a connected board.">Diagnose</button>

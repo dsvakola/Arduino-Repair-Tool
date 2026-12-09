@@ -13,6 +13,13 @@ Email: softinquiry@vsa.edu.in
 - **Blink test.** Uploads a fast Blink (100 ms on, 100 ms off) through the bootloader. A new board usually comes with the 1 second Blink, so the fast blink proves the upload worked. The previous program is backed up first.
 - **Code editor.** After a board check, **Write & Upload Code** opens an editor with Arduino IDE colours, line numbers, auto-indent, comment/uncomment and a right-click menu. Paste a sketch from the Arduino IDE or any text file, **Verify** it (click an error to jump to its line) and **Upload** it to the checked board. A board found by the check is named in the port list (for example "Arduino Mega 2560 (CH340)"), and the editor selects it. Saved sketches keep their previous version in the app's `sketch-versions` folder.
 
+- **Help.** Press **Help** or F1 for a built-in guide with a bookmark list, search, the repair overview and every wiring diagram with a table of its wires. The code editor has its own Help button.
+- **No automatic port choice.** The port list never picks a board for you, and boards that are plugged in or removed are noticed within about two seconds.
+
+### Icons
+
+The app icon (a chip with a wrench) is drawn in `design/icon/master.svg`; `design/icon/small.svg` is the simplified drawing used at 16 and 24 px. All files in `src-tauri/icons` are made from them with `pnpm tauri icon design/icon/master.svg` (the 16 and 24 px images in `icon.ico` come from `small.svg`). Microsoft Store logos and the Store description are in `design/store-assets`.
+
 ### Code editor requirements
 
 Verify and Upload compile with the Arduino compiler already installed on the computer; none is bundled. Install the [Arduino IDE](https://www.arduino.cc/en/software) (1.8 or 2.x) or arduino-cli and open it once. The boards package must be installed in the IDE's Boards Manager (Arduino AVR Boards, MiniCore for the bare ATmega chips, Arduino UNO R4 Boards for the Uno R4). Uploading uses the tools bundled with this app.
@@ -51,6 +58,10 @@ The version is set in `src-tauri/tauri.conf.json`.
 ## Third-party software
 
 The program bundles avrdude, dfu-util, bossac, the Optiboot, MiniCore and STK500v2 bootloaders and compiled Arduino example programs. See `NOTICE` and `src-tauri/resources/SOURCES.md` for licences, sources and checksums.
+
+## Trademarks
+
+Arduino is a registered trademark of its respective owner. Arduino Repair Tool is independent software by Vidyasagar Academy for Arduino boards. It is not affiliated with, sponsored or endorsed by Arduino; the word Arduino in its name only says which boards it works with. ATmega and AVR are trademarks of Microchip Technology Inc. All other trademarks belong to their respective owners.
 
 ## Privacy
 
