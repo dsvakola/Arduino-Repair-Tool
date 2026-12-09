@@ -32,7 +32,7 @@ Every field Partner Center asks for, filled in. Items marked **DECIDE** need you
 |---|---|
 | Category | **Developer tools** (recommended), subcategory **Utilities**. Alternative: **Education**, subcategory **Teaching tools** (**DECIDE**) |
 | Why | The app flashes firmware and bootloaders and compiles sketches, so people searching developer tools for Arduino find it. Education fits the audience (students and labs) but most electronics hobbyists browse Developer tools. Either is accepted. |
-| Privacy policy URL | `https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md` (**the repository must be pushed first** or this link does not exist). Fallback: publish the same text at `https://vsa.edu.in/software/arduino-repair-tool/privacy` (**DECIDE**) |
+| Privacy policy URL | `https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md` |
 | Website | https://vsa.edu.in/software/ |
 | Support contact | softinquiry@vsa.edu.in |
 | Game settings | Not a game |
@@ -141,7 +141,7 @@ The tools are used unmodified and run as separate programs, so the app itself is
 
 ## 9. Things only you can decide or confirm, Professor
 
-1. **Push the GitHub repository** before submitting, so the privacy policy link works (or approve the vsa.edu.in fallback page).
+1. **Privacy policy link**: published at https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md (the repository must stay public).
 2. **Category**: Developer tools > Utilities (recommended) or Education > Teaching tools.
 3. **Markets**: all markets or a smaller list.
 4. **Accessibility declaration**: tick or leave unticked.

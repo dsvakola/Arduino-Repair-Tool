@@ -1,33 +1,67 @@
 # Privacy Policy: Arduino Repair Tool
 
-Last updated: 9 December 2026
+**Publisher:** Vidyasagar Academy
+**Applies to:** Arduino Repair Tool for Windows, version 0.2.1 and later (installer, portable and Microsoft Store editions)
+**Effective date:** 9 December 2026
 
 Arduino Repair Tool is developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy.
 
-## Summary
+## In short
 
-The program works entirely on your computer. It collects no personal information, sends nothing over the internet and has no accounts, advertising or analytics.
+Arduino Repair Tool works entirely on your own computer.
 
-## What the program does with your data
+- It does **not** collect, store or share any personal information.
+- It makes **no network connections**. It has no accounts, advertising, analytics or telemetry, and it does not report crashes or usage.
+- Your sketches and your board backups **never leave your computer**.
 
-- **USB and serial devices.** To find your Arduino board, the program reads the list of USB and serial devices that Windows reports (names, USB identifiers and port names). This information is used on screen only and is not stored or sent anywhere.
-- **Board contents.** When you ask for a repair, the program can save a copy of the program currently stored on your board (a backup) before it is replaced. The backup is a file in the program's data folder on your computer (`%APPDATA%\in.edu.vsa.arduinorepairtool\backups`). It stays on your computer until you delete it.
-- **Sketches.** Sketches you write in the code editor are saved only where you choose. Earlier versions of a sketch you overwrite are kept in `%LOCALAPPDATA%\in.edu.vsa.arduinorepairtool\sketch-versions`.
-- **Window position.** The size and position of the Help window are remembered in `%APPDATA%\in.edu.vsa.arduinorepairtool\help-window.json`.
-- **Tools and firmware.** The programmer tools and firmware files that come with the program are unpacked into `%LOCALAPPDATA%\in.edu.vsa.arduinorepairtool` on first start.
+## What the program uses on your computer
 
-When the program is installed from the Microsoft Store, Windows keeps these folders inside the app's own package folder (`%LOCALAPPDATA%\Packages\VidyasagarAcademy.ArduinoRepairTool_z3tqm701my9nc`) and removes them when the app is uninstalled.
+- **USB and serial ports.** To find your Arduino board, the program reads the list of USB and serial devices that Windows reports (device names, USB vendor and product numbers, COM port names). It talks to your board only through the port you choose. This information is shown on screen and is not saved.
+- **Programmer tools.** The program includes the open-source tools avrdude, dfu-util and bossac. They run only on your computer to read and write the memory of your board.
+- **Files you open or save.** The code editor reads and writes only the sketch files you pick in the Open and Save dialogs.
+- **Arduino compiler (Verify and Upload in the code editor).** To compile a sketch, the program runs the Arduino IDE or arduino-cli that you have already installed. That software is not part of Arduino Repair Tool, and its own privacy terms apply to it.
 
-## Network access
+## What the program stores, and where
 
-The program makes no network connections. Two links in the About box (the Vidyasagar Academy website and e-mail address) open in your own browser or mail program only when you click them. Visiting the website is then governed by that website's own policy.
+All of these files stay on your computer.
 
-The installer (not the Microsoft Store version) may download Microsoft WebView2 from Microsoft if your computer does not already have it.
+| What | Why | Installer and portable editions |
+|---|---|---|
+| Board backups | A copy of the program on your board, saved before a repair or upload replaces it, so you can restore it | `%APPDATA%\in.edu.vsa.arduinorepairtool\backups` |
+| Help window position | So the Help window opens where you left it | `%APPDATA%\in.edu.vsa.arduinorepairtool\help-window.json` |
+| Earlier sketch versions | The previous copy of a sketch you overwrite with Save | `%LOCALAPPDATA%\in.edu.vsa.arduinorepairtool\sketch-versions` |
+| Programmer tools and firmware | Unpacked from the program on first start | `%LOCALAPPDATA%\in.edu.vsa.arduinorepairtool\runtime\<version>` |
+| Compiler work files | Temporary files made while compiling a sketch | `%TEMP%\in.edu.vsa.arduinorepairtool\editor` |
 
-## Removing your data
+**Microsoft Store edition.** Windows keeps the `%APPDATA%` and `%LOCALAPPDATA%` folders above inside the app's own package folder, `%LOCALAPPDATA%\Packages\VidyasagarAcademy.ArduinoRepairTool_z3tqm701my9nc\LocalCache`, and deletes them when you uninstall the app. The **Open backups folder** button always opens the real folder.
 
-Uninstall the program and delete the folders `%APPDATA%\in.edu.vsa.arduinorepairtool` and `%LOCALAPPDATA%\in.edu.vsa.arduinorepairtool` to remove everything it has stored. The Microsoft Store version removes its data itself when uninstalled.
+## Links and downloads
 
-## Changes and contact
+- The **Website** and **Email** links in the About box open your own web browser or mail program, and only when you click them. After that, the policy of that website or mail service applies.
+- The installer edition (not the Store or portable edition) may download Microsoft WebView2 from Microsoft if Windows does not already have it. Microsoft's privacy statement applies to that download.
 
-If this policy changes, the new version will be published with the program. Questions: softinquiry@vsa.edu.in, https://vsa.edu.in/software/
+## Children
+
+The program is suitable for students and classroom use. It collects no information from anyone, including children.
+
+## Deleting your data
+
+- **Microsoft Store edition:** uninstall the app. Windows removes all of its data.
+- **Installer edition:** uninstall the program, then delete `%APPDATA%\in.edu.vsa.arduinorepairtool` and `%LOCALAPPDATA%\in.edu.vsa.arduinorepairtool`.
+- **Portable edition:** delete the EXE and the same two folders.
+
+Sketches you saved yourself stay wherever you saved them.
+
+## Changes to this policy
+
+If this policy changes, the new version will be published at this address with a new effective date: https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md
+
+## Contact
+
+Vidyasagar Academy
+E-mail: softinquiry@vsa.edu.in
+Website: https://vsa.edu.in/software/
+
+---
+
+Arduino is a registered trademark of its respective owner. Arduino Repair Tool is independent software by Vidyasagar Academy. It is not affiliated with, sponsored or endorsed by Arduino.

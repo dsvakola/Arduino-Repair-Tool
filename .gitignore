@@ -29,3 +29,6 @@ NEW_PROJECT_PROMPT.md
 
 # MSIX test signing (private key, never commit)
 packaging/msix/test-certificate.pfx
+*.pfx
+*.pdb
+*.cer

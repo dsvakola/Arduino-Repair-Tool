@@ -6,6 +6,8 @@ Developed by: Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidya
 Website: [vsa.edu.in/software](https://vsa.edu.in/software/)
 Email: softinquiry@vsa.edu.in
 
+![Diagnose screen](design/store-assets/screenshots/01-diagnose.png)
+
 ## What it does
 
 - **Diagnose.** Reads what Windows sees and asks the board's bootloader. It tells a charge-only cable, a USB fault, a busy port, a missing bootloader and a healthy board apart, and gives step-by-step advice.
@@ -67,9 +69,19 @@ For development: `pnpm tauri dev`. Checks: `cargo fmt`, `cargo clippy -- -D warn
 
 The version is set in `src-tauri/tauri.conf.json`.
 
+## Screenshots
+
+| ISP repair | Help | Wiring diagram |
+|---|---|---|
+| ![ISP repair](design/store-assets/screenshots/02-isp-choose-board.png) | ![Help](design/store-assets/screenshots/03-help-how-repair-works.png) | ![Wiring](design/store-assets/screenshots/04-help-wiring-diagram.png) |
+
+## Licence
+
+Arduino Repair Tool is free software under the GNU General Public License v3.0; see [`LICENSE`](LICENSE).
+
 ## Third-party software
 
-The program bundles avrdude, dfu-util, bossac, the Optiboot, MiniCore and STK500v2 bootloaders and compiled Arduino example programs. See `NOTICE` and `src-tauri/resources/SOURCES.md` for licences, sources and checksums.
+The program bundles avrdude and dfu-util (GPL-2.0-or-later), bossac (BSD-3-Clause), the Optiboot, MiniCore and STK500v2 bootloaders and compiled Arduino example programs. They are used unmodified. See [`NOTICE`](NOTICE) and [`src-tauri/resources/SOURCES.md`](src-tauri/resources/SOURCES.md) for licences, source code addresses and checksums.
 
 ## Trademarks
 
@@ -77,4 +89,4 @@ Arduino is a registered trademark of its respective owner. Arduino Repair Tool i
 
 ## Privacy
 
-See `privacy-policy.md`. The program collects nothing and makes no network connections.
+See the [privacy policy](https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md). The program collects nothing and makes no network connections.
