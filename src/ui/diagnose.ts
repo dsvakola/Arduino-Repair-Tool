@@ -11,7 +11,8 @@ import {
 import { blinkPanelFor } from "./blink";
 import { copyText, fillBoardSelect, otherLabel, portLabel } from "./common";
 import { showMenu } from "./contextmenu";
-import { CHOOSE_PORT, diagnoseControls } from "./portselect";
+import { CHOOSE_PORT, diagnoseControls, lostMessage } from "./portselect";
+import { watchPorts } from "./portwatch";
 import { setStatus } from "./statusbar";
 
 const NEXT_TEXT: Record<NextAction, string> = {
@@ -143,25 +144,35 @@ function fillPorts(usb: UsbState, keep: string): string {
   return fillBoardSelect(el<HTMLSelectElement>("#port"), usb, keep);
 }
 
+/** A job runs from this tab (a check, or a Blink upload in the result card). */
+const jobRunning = (): boolean => busy || el<HTMLElement>("#result").querySelector(".busy-box") !== null;
+
+let syncKnown: (applied: UsbState) => void = () => {};
+
+/** Shows a new set of boards: nothing is chosen, and a board that went is deselected and its result cleared. */
+function applyPorts(usb: UsbState): void {
+  const before = selectedPort();
+  const now = fillPorts(usb, before);
+  syncSelection();
+  syncKnown(usb);
+  const n = usb.ports.filter((p) => p.usb).length + usb.others.length;
+  if (before !== "" && now === "") {
+    setStatus(lostMessage(before));
+  } else if (n === 0) {
+    setStatus("No board found. Connect a board with a USB cable.");
+  } else {
+    setStatus(now === "" ? `${n} board(s) found. ${CHOOSE_PORT}` : `${n} board(s) found.`);
+  }
+}
+
 async function refreshPorts(): Promise<void> {
   if (busy) return;
-  if (el<HTMLElement>("#result").querySelector(".busy-box")) {
+  if (jobRunning()) {
     setStatus("Wait for the upload to finish, then press Refresh.");
     return;
   }
-  const before = selectedPort();
   try {
-    const usb = await detectUsbState();
-    const now = fillPorts(usb, before);
-    syncSelection();
-    const n = usb.ports.filter((p) => p.usb).length + usb.others.length;
-    if (before !== "" && now === "") {
-      setStatus(`${before.startsWith("usb:") ? "The selected board" : before} is not connected any more. ${CHOOSE_PORT}`);
-    } else if (n === 0) {
-      setStatus("No board found. Connect a board and press Refresh.");
-    } else {
-      setStatus(now === "" ? `${n} board(s) found. ${CHOOSE_PORT}` : `${n} board(s) found.`);
-    }
+    applyPorts(await detectUsbState());
   } catch (e) {
     syncSelection();
     setStatus(String(e));
@@ -193,6 +204,7 @@ async function diagnose(): Promise<void> {
         lastReport = e.report;
         renderReport(e.report);
         fillPorts(e.report.usb, port);
+        syncKnown(e.report.usb);
         setStatus(`Diagnosis finished: ${e.report.diagnosis.title}`);
       }
     });
@@ -244,5 +256,7 @@ export function initDiagnose(): void {
       { label: "Copy log", disabled: log.length === 0, action: () => copyText(log.join("\n"), "Log copied.") },
     ]);
   });
+  // Boards plugged in or pulled out show up by themselves, without Refresh.
+  syncKnown = watchPorts(applyPorts, jobRunning);
   void refreshPorts();
 }

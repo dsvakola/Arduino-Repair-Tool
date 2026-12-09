@@ -1,5 +1,14 @@
 // Checks for the port selection rules. Run with: pnpm test:editor
-import { diagnoseControls, keptSelection, resultStillValid } from "./portselect.ts";
+import {
+  afterPortChange,
+  diagnoseControls,
+  editorPortPresent,
+  keptSelection,
+  lostMessage,
+  portKeys,
+  resultStillValid,
+  samePorts,
+} from "./portselect.ts";
 
 let failed = 0;
 const assert = {
@@ -42,3 +51,31 @@ assert.equal(resultStillValid("COM3", null), false);
 
 if (failed) throw new Error(`${failed} port selection check(s) failed`);
 console.log("port selection: all checks passed");
+
+// ---------- plugging and unplugging ----------
+
+const two = portKeys({ ports: [{ port: "COM8" }, { port: "COM11" }], others: [] });
+const one = portKeys({ ports: [{ port: "COM8" }], others: [] });
+let unplugFailed = 0;
+const check = (name: string, ok: boolean): void => {
+  if (!ok) {
+    unplugFailed++;
+    console.error(`FAIL: ${name}`);
+  }
+};
+check("same set in any order", samePorts(two, portKeys({ ports: [{ port: "COM11" }, { port: "COM8" }], others: [] })));
+check("a board pulled out is a change", !samePorts(two, one));
+check("a port-less board counts", !samePorts(one, portKeys({ ports: [{ port: "COM8" }], others: [{ key: "usb:x:0" }] })));
+// The selected board is pulled out: back to the placeholder, and say which one went.
+check("unplugged choice resets", JSON.stringify(afterPortChange("COM11", one)) === JSON.stringify({ selected: "", lost: "COM11" }));
+// Another board is pulled out: the student's choice stays.
+check("other board unplugged keeps choice", JSON.stringify(afterPortChange("COM8", one)) === JSON.stringify({ selected: "COM8", lost: null }));
+// A board is plugged in: it is listed but never selected.
+check("plugged-in board is not selected", JSON.stringify(afterPortChange("", two)) === JSON.stringify({ selected: "", lost: null }));
+check("lost message names the port", lostMessage("COM11") === "COM11 is not connected any more. Choose a COM port first.");
+check("lost message for a port-less board", lostMessage("usb:x:0").startsWith("The selected board"));
+check("editor port present", editorPortPresent("com8", one));
+check("editor port gone", !editorPortPresent("COM11", one));
+check("editor board without a port", editorPortPresent(null, []));
+if (unplugFailed) throw new Error(`${unplugFailed} plug/unplug check(s) failed`);
+console.log("plug/unplug: all checks passed");

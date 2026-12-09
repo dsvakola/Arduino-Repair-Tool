@@ -18,8 +18,11 @@ import {
   type EditorResult,
   type EditorTarget,
   type SketchFile,
+  type UsbState,
 } from "../api";
 import { initContextMenus, showMenu, type MenuItem } from "../ui/contextmenu";
+import { editorPortPresent, portKeys } from "../ui/portselect";
+import { watchPorts } from "../ui/portwatch";
 import { initStatusBar, setStatus } from "../ui/statusbar";
 import {
   closeBrace,
@@ -346,8 +349,28 @@ function goTo(line: number, col: number | null): void {
 /** Upload needs a board found by the check: a port, or an Uno R4 (the Minima has no port). */
 const hasBoard = (t: EditorTarget | null): boolean => t !== null && (t.port !== null || t.r4Variant !== null);
 
+/** The checked board was unplugged: no upload until it is checked again in the main window. */
+let portGone = false;
+
 function canUpload(): boolean {
-  return busy === null && hasBoard(target) && boardSel.value !== "";
+  return busy === null && hasBoard(target) && !portGone && boardSel.value !== "";
+}
+
+/**
+ * Turns Upload off when the checked board's port disappears. Another port is never used:
+ * the board has to be checked again in the main window. (An Uno R4 changes its port on its
+ * own while uploading, so it is left to the upload itself.)
+ */
+function checkPort(usb: UsbState): void {
+  const p = target?.port ?? null;
+  if (portGone || p === null || target?.r4Variant) return;
+  if (editorPortPresent(p, portKeys(usb))) return;
+  portGone = true;
+  el<HTMLElement>("#ed-port").textContent = `Port ${p} - not connected`;
+  const msg = `${p} is not connected any more. Connect the board, check it again in the main window, then upload.`;
+  outLine(msg, "fail");
+  setStatus(msg);
+  updateButtons();
 }
 
 function applyTarget(t: EditorTarget | null): void {
@@ -371,7 +394,9 @@ function applyTarget(t: EditorTarget | null): void {
 function updateButtons(): void {
   const running = busy !== null;
   el<HTMLButtonElement>("#ed-verify").disabled = running;
-  el<HTMLButtonElement>("#ed-upload").disabled = !canUpload();
+  const upload = el<HTMLButtonElement>("#ed-upload");
+  upload.disabled = !canUpload();
+  upload.title = portGone ? "The board is not connected any more. Check it again in the main window." : "";
   el<HTMLButtonElement>("#ed-new").disabled = running;
   el<HTMLButtonElement>("#ed-open").disabled = running;
   boardSel.disabled = running;
@@ -408,7 +433,7 @@ async function run(kind: "verify" | "upload"): Promise<void> {
     boardSel.focus();
     return;
   }
-  if (kind === "upload" && !hasBoard(target)) {
+  if (kind === "upload" && (!hasBoard(target) || portGone)) {
     setStatus("Check the board in the main window first.");
     return;
   }
@@ -683,10 +708,12 @@ async function init(): Promise<void> {
   for (const b of boards) boardSel.append(new Option(b.name, b.id));
   applyTarget(t);
   void listen<EditorTarget>("editor-target", (e) => {
+    portGone = false;
     applyTarget(e.payload);
     setStatus("Board updated from the main window.");
   });
   void showToolchain();
+  watchPorts(checkPort, () => busy !== null, 1500, true);
 }
 
 window.addEventListener("DOMContentLoaded", () => void init());

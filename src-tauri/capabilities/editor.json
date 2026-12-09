@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "editor",
-  "description": "Capability for the code editor window: its own commands only, board updates from the main window, the file name in the title, closing after asking about unsaved changes",
+  "description": "Capability for the code editor window: its own commands only, board updates from the main window, board unplug detection, the file name in the title, closing after asking about unsaved changes",
   "windows": [
     "editor"
   ],
@@ -12,6 +12,7 @@
     "core:window:allow-destroy",
     "allow-app-info",
     "allow-editor-target",
+    "allow-detect-usb-state",
     "allow-list-boards",
     "allow-toolchain-info",
     "allow-sketch-open",

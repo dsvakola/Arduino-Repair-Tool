@@ -19,7 +19,8 @@ import { blinkPanelFor, resultCard } from "./blink";
 import { chipReplacementGuide } from "./chipguide";
 import { busyBox, copyText, emptyUsb, fillBoardSelect, portLabel } from "./common";
 import { showMenu } from "./contextmenu";
-import { CHOOSE_PORT, PORT_PLACEHOLDER } from "./portselect";
+import { CHOOSE_PORT, lostMessage, PORT_PLACEHOLDER } from "./portselect";
+import { watchPorts } from "./portwatch";
 import { setStatus } from "./statusbar";
 import { buildWiringMap, signalName, wiringText } from "./wiringmap";
 
@@ -255,7 +256,10 @@ function resetProgrammer(): void {
 function stepProgrammer(): Node[] {
   const usbPorts = usb.ports.filter((p) => notProgrammer(p) === null);
   // Nothing is chosen for the student. A choice whose board was unplugged is dropped.
-  if (s.port && !usb.ports.some((p) => p.port === s.port && notProgrammer(p) === null)) resetProgrammer();
+  if (s.port && !usb.ports.some((p) => p.port === s.port && notProgrammer(p) === null)) {
+    if (!usb.ports.some((p) => p.port === s.port)) setStatus(lostMessage(s.port));
+    resetProgrammer();
+  }
   const sel = h("select", { id: "wiz-port" });
   sel.dataset.status = "Choose the port of the HEALTHY board that will act as the programmer.";
   sel.replaceChildren(new Option(PORT_PLACEHOLDER, ""));
@@ -561,6 +565,7 @@ function stepFinish(): Node[] {
   sel.dataset.status = "Choose the COM port of the repaired board. The programmer board cannot be chosen.";
   const kept = fillBoardSelect(sel, usb, s.finishPort, s.port);
   if (kept !== s.finishPort) {
+    if (s.finishPort) setStatus(lostMessage(s.finishPort));
     // The chosen board was unplugged: never show its result against another port.
     s.finishPort = kept;
     s.finish = null;
@@ -622,9 +627,12 @@ async function checkRepaired(): Promise<void> {
   }
 }
 
+let syncKnown: (applied: UsbState) => void = () => {};
+
 async function loadPorts(): Promise<void> {
   try {
     usb = await detectUsbState();
+    syncKnown(usb);
   } catch {
     usb = emptyUsb();
   }
@@ -633,6 +641,15 @@ async function loadPorts(): Promise<void> {
 export async function initWizard(): Promise<void> {
   root = document.querySelector<HTMLElement>("#wizard") as HTMLElement;
   try {
+    // Boards plugged in or pulled out show up by themselves, without Refresh.
+    syncKnown = watchPorts(
+      (u) => {
+        usb = u;
+        render();
+      },
+      // Also paused while a Blink upload runs in the result card (a render would remove it).
+      () => s.busy || root.querySelector(".busy-box") !== null,
+    );
     s.targets = await listIspTargets();
     await loadPorts();
   } catch (err) {
