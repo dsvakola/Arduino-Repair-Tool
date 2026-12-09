@@ -16,6 +16,18 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return e;
 }
 
+/** Developed by: two lines, as on the Vidyasagar Academy software pages. */
+function developers(): HTMLElement {
+  const p = el("p", "about-dev");
+  p.append(
+    el("strong", undefined, "Developed by: "),
+    document.createTextNode("Prof. Dattaraj S. Vidyasagar"),
+    el("br"),
+    document.createTextNode("& Prof. Yash D. Vidyasagar, for Vidyasagar Academy"),
+  );
+  return p;
+}
+
 function linkButton(label: string, url: string): HTMLButtonElement {
   const b = el("button", "link", label);
   b.type = "button";
@@ -38,8 +50,13 @@ async function build(): Promise<HTMLDialogElement> {
   const title = el("h2", undefined, "Arduino Repair Tool");
   title.id = "about-title";
 
-  const links = el("p", "about-links");
-  links.append(linkButton("vsa.edu.in/software", WEBSITE), linkButton(EMAIL, `mailto:${EMAIL}`));
+  const links = el("div", "about-links");
+  const row = (label: string, link: HTMLElement): HTMLElement => {
+    const p = el("p");
+    p.append(el("strong", undefined, `${label}: `), link);
+    return p;
+  };
+  links.append(row("Website", linkButton("vsa.edu.in/software", WEBSITE)), row("Email", linkButton(EMAIL, `mailto:${EMAIL}`)));
 
   const notice = el("details", "log");
   notice.append(el("summary", undefined, "Third-party notices"));
@@ -58,7 +75,7 @@ async function build(): Promise<HTMLDialogElement> {
     title,
     el("p", "about-version", info.version ? `Version ${info.version}` : ""),
     el("p", undefined, "Diagnoses faulty Arduino boards and repairs them: burns bootloaders through a healthy board used as an ISP programmer and uploads a Blink test."),
-    el("p", "about-dev", "Developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy"),
+    developers(),
     links,
     notice,
     close,

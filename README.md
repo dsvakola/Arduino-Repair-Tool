@@ -2,15 +2,16 @@
 
 A Windows utility from Vidyasagar Academy that diagnoses faulty Arduino boards and repairs them. A healthy Arduino Uno R3 is used as an ISP programmer to burn the bootloader of a faulty board, and a Blink test proves the board runs a program.
 
-Developed by Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy.
-Website: https://vsa.edu.in/software/ , e-mail: softinquiry@vsa.edu.in
+Developed by: Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
+Website: [vsa.edu.in/software](https://vsa.edu.in/software/)
+Email: softinquiry@vsa.edu.in
 
 ## What it does
 
 - **Diagnose.** Reads what Windows sees and asks the board's bootloader. It tells a charge-only cable, a USB fault, a busy port, a missing bootloader and a healthy board apart, and gives step-by-step advice.
-- **ISP repair (guided).** Choose the faulty board, load the ISP programmer onto a healthy Uno R3, wire the boards with the on-screen wiring map, test the connection, then burn the bootloader. The chip contents can be backed up first, and nothing is erased without a preview and confirmation.
+- **ISP repair (guided).** Choose the faulty board, load the ISP programmer onto a healthy Uno R3, wire the boards using the illustrated wiring diagram (healthy Uno R3 on the left, the faulty Uno R3, Uno SMD, Nano or Mega 2560 on the right, every wire in its own colour; click it to enlarge), test the connection, then burn the bootloader. The chip contents can be backed up first, and nothing is erased without a preview and confirmation.
 - **Blink test.** Uploads a fast Blink (100 ms on, 100 ms off) through the bootloader. A new board usually comes with the 1 second Blink, so the fast blink proves the upload worked. The previous program is backed up first.
-- **Code editor.** After a board check, **Write & upload code** opens an editor with Arduino IDE colours, line numbers, auto-indent, comment/uncomment and a right-click menu. Paste a sketch from the Arduino IDE or any text file, **Verify** it (click an error to jump to its line) and **Upload** it to the checked board. Saved sketches keep their previous version in the app's `sketch-versions` folder.
+- **Code editor.** After a board check, **Write & Upload Code** opens an editor with Arduino IDE colours, line numbers, auto-indent, comment/uncomment and a right-click menu. Paste a sketch from the Arduino IDE or any text file, **Verify** it (click an error to jump to its line) and **Upload** it to the checked board. A board found by the check is named in the port list (for example "Arduino Mega 2560 (CH340)"), and the editor selects it. Saved sketches keep their previous version in the app's `sketch-versions` folder.
 
 ### Code editor requirements
 

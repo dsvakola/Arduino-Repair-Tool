@@ -3,7 +3,7 @@
 body.editor-page { overflow: hidden; }
 
 .ed-toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
   padding: 6px 10px; background: var(--bar); border-bottom: 1px solid var(--line);
 }
 .ed-group { display: flex; align-items: center; gap: 4px; }
@@ -23,7 +23,7 @@ button.ed-icon svg {
 button.ed-icon:disabled svg { stroke: currentColor; }
 
 .ed-file {
-  padding: 4px 12px; font-size: 13px; font-weight: 600;
+  flex: none; padding: 5px 12px; font-size: 13px; line-height: 1.5; font-weight: 600;
   background: var(--panel); border-bottom: 1px solid var(--line);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

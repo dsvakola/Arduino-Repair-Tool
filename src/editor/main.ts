@@ -34,29 +34,11 @@ import {
   type Edit,
 } from "./editing";
 import { highlightHtml } from "./syntax";
+import { DEFAULT_SKETCH } from "./template";
 
 const APP_TITLE = "Code Editor - Arduino Repair Tool";
 const DOWNLOAD_URL = "https://www.arduino.cc/en/software";
 
-const BLINK = `/*
-  Blink
-  Turns the LED on the board on for one second, then off for one second, repeatedly.
-*/
-
-// setup runs once when you press reset or power the board
-void setup() {
-  // initialize the LED pin as an output.
-  pinMode(LED_BUILTIN, OUTPUT);
-}
-
-// loop runs over and over again forever
-void loop() {
-  digitalWrite(LED_BUILTIN, HIGH);  // turn the LED on (HIGH is the voltage level)
-  delay(1000);                      // wait for a second
-  digitalWrite(LED_BUILTIN, LOW);   // turn the LED off by making the voltage LOW
-  delay(1000);                      // wait for a second
-}
-`;
 
 function el<T extends HTMLElement>(sel: string): T {
   const e = document.querySelector<T>(sel);
@@ -378,7 +360,8 @@ function applyTarget(t: EditorTarget | null): void {
   } else if (t?.r4Variant === "minima" && !t.port) {
     port.textContent = "Uno R4 Minima (USB)";
   } else {
-    port.textContent = `Port ${t?.port ?? ""}${t?.chip ? ` - ${t.chip}` : ""}`;
+    const what = t?.boardGuess ?? t?.chip;
+    port.textContent = `Port ${t?.port ?? ""}${what ? ` - ${what}` : ""}`;
   }
   const avr = boards.find((b) => b.id === boardSel.value)?.signature != null;
   backupBox.disabled = !avr;
@@ -505,7 +488,7 @@ function initAskDialog(): void {
 
 async function newSketch(): Promise<void> {
   if (busy || !(await confirmDiscard("starting a new sketch"))) return;
-  loadText(BLINK, newSketchName(), null);
+  loadText(DEFAULT_SKETCH, newSketchName(), null);
   setStatus("New sketch.");
 }
 
@@ -677,7 +660,7 @@ async function init(): Promise<void> {
   el<HTMLButtonElement>("#ed-clear").addEventListener("click", clearOutput);
   boardSel.addEventListener("change", () => applyTarget(target));
 
-  loadText(BLINK, newSketchName(), null);
+  loadText(DEFAULT_SKETCH, newSketchName(), null);
 
   const win = getCurrentWindow();
   void win.onCloseRequested(async (e) => {

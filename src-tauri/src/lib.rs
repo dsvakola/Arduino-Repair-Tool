@@ -10,7 +10,7 @@ mod toolchain;
 
 use error::AppError;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,48 @@ struct AppInfo {
 struct JobState {
     cancel: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
+    /// Boards named by an earlier check, by port and USB identity, so the port list keeps
+    /// showing "Arduino Mega 2560 (CH340)" instead of the generic USB-chip name.
+    known: Mutex<HashMap<String, String>>,
+}
+
+fn known_key(p: &devices::PortInfo) -> String {
+    format!("{}|{:?}|{:?}", p.port, p.vid, p.pid)
+}
+
+/// Remembers the board found on a port and writes its name into the port list.
+fn learn_board(
+    state: &JobState,
+    usb: &mut devices::UsbState,
+    port: &mut devices::PortInfo,
+    probe: &diagnosis::ProbeResult,
+) {
+    let Some(sig) = probe.signature.as_deref().filter(|_| probe.responded) else {
+        return;
+    };
+    let Some(name) = diagnosis::identified_board(port.board_guess.as_deref(), sig, probe.baud)
+    else {
+        return;
+    };
+    if let Ok(mut k) = state.known.lock() {
+        k.insert(known_key(port), name.clone());
+    }
+    for p in usb.ports.iter_mut().filter(|p| p.port == port.port) {
+        p.board_guess = Some(name.clone());
+    }
+    port.board_guess = Some(name);
+}
+
+/// Shows the boards named by earlier checks in a fresh port list.
+fn apply_known(state: &JobState, usb: &mut devices::UsbState) {
+    let Ok(k) = state.known.lock() else {
+        return;
+    };
+    for p in usb.ports.iter_mut() {
+        if let Some(name) = k.get(&known_key(p)) {
+            p.board_guess = Some(name.clone());
+        }
+    }
 }
 
 #[tauri::command]
@@ -41,10 +83,12 @@ fn app_info(app: AppHandle) -> AppInfo {
 }
 
 #[tauri::command]
-async fn detect_usb_state() -> Result<devices::UsbState, AppError> {
-    tauri::async_runtime::spawn_blocking(devices::detect)
+async fn detect_usb_state(state: State<'_, JobState>) -> Result<devices::UsbState, AppError> {
+    let mut usb = tauri::async_runtime::spawn_blocking(devices::detect)
         .await
-        .map_err(|e| AppError::new(format!("Detection stopped unexpectedly: {e}")))?
+        .map_err(|e| AppError::new(format!("Detection stopped unexpectedly: {e}")))??;
+    apply_known(&state, &mut usb);
+    Ok(usb)
 }
 
 /// Folder the bundled tools were unpacked into, or the reason that failed.
@@ -118,7 +162,9 @@ async fn run_diagnosis(
     let _guard = begin(&state)?;
     let cancel = state.cancel.clone();
     let ch = on_event.clone();
+    let app2 = app.clone();
     let report = tauri::async_runtime::spawn_blocking(move || -> Result<DiagReport, AppError> {
+        let state = app2.state::<JobState>();
         let stage = |t: &str| {
             let _ = ch.send(DiagEvent::Stage { text: t.into() });
         };
@@ -168,6 +214,12 @@ async fn run_diagnosis(
                             let _ = ch.send(DiagEvent::Line { text: l.into() });
                         },
                     )?;
+                    let mut named = p.clone();
+                    learn_board(&state, &mut report.usb, &mut named, &probe);
+                    let name = match named.board_guess.as_deref() {
+                        Some(g) => format!("{} ({g})", p.port),
+                        None => name,
+                    };
                     lines.push(diagnosis::board_line(&name, Some(&probe), None));
                     if probe.outcome == avrdude::Outcome::Cancelled {
                         break;
@@ -193,7 +245,7 @@ async fn run_diagnosis(
                 report.diagnosis = diagnosis::diagnose_other(&dev);
                 report.device = Some(dev);
             }
-            devices::Pick::Port(p) => {
+            devices::Pick::Port(mut p) => {
                 let r4 = p.board_guess.as_deref().and_then(diagnosis::r4_info);
                 if let Some(info) = r4 {
                     report.diagnosis = diagnosis::diagnose_r4(Some(&p.port), &info);
@@ -215,6 +267,7 @@ async fn run_diagnosis(
                         },
                     )?;
                     report.diagnosis = diagnosis::diagnose(&p, Some(&probe));
+                    learn_board(&state, &mut report.usb, &mut p, &probe);
                     report.probe = Some(probe);
                 }
                 report.port = Some(p);

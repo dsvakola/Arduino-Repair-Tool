@@ -20,7 +20,7 @@ import { chipReplacementGuide } from "./chipguide";
 import { busyBox, copyText, emptyUsb, fillBoardSelect, portLabel } from "./common";
 import { showMenu } from "./contextmenu";
 import { setStatus } from "./statusbar";
-import { buildWiringMap, wiringText } from "./wiringmap";
+import { buildWiringMap, signalName, wiringText } from "./wiringmap";
 
 const STEP_TITLES = ["Faulty board", "Programmer board", "Wiring", "Test connection", "Burn bootloader", "Finish"];
 const LAST_STEP = STEP_TITLES.length - 1;
@@ -358,15 +358,20 @@ function stepWiring(t: IspTarget): Node[] {
   const checkLabel = h("label", { cls: "choice" }, checked, h("span", {}, "I have connected every wire exactly as shown, and no 5 V, 3.3 V or VIN wire"));
   const mapBox = h("div", { cls: "map-box" });
   mapBox.append(buildWiringMap(t));
-  mapBox.dataset.status = "Wiring map. Right-click to copy the wiring list.";
+  mapBox.dataset.status = "Wiring diagram. Click to enlarge it; right-click to copy the wiring list.";
+  mapBox.title = "Click to enlarge";
+  mapBox.addEventListener("click", () => showBigDiagram(t));
   mapBox.addEventListener("contextmenu", (e) =>
-    showMenu(e.clientX, e.clientY, [{ label: "Copy wiring list", action: () => copyText(wiringText(t), "Wiring list copied.") }]),
+    showMenu(e.clientX, e.clientY, [
+      { label: "Enlarge diagram", action: () => showBigDiagram(t) },
+      { label: "Copy wiring list", action: () => copyText(wiringText(t), "Wiring list copied.") },
+    ]),
   );
   const table = h("table", { cls: "wire-table" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Programmer"), h("th", {}, "Target"), h("th", {}, "Signal"))));
+    h("thead", {}, h("tr", {}, h("th", {}, "Wire"), h("th", {}, "Healthy board pin"), h("th", {}, "Faulty board pin"), h("th", {}, "Signal"))));
   const tb = h("tbody");
   for (const w of t.wires) {
-    tb.append(h("tr", {}, h("td", {}, w.programmerPin), h("td", {}, w.targetPin), h("td", {}, w.signal.toUpperCase())));
+    tb.append(h("tr", {}, h("td", {}, h("span", { cls: `swatch sw-${w.signal}` })), h("td", {}, w.programmerPin), h("td", {}, w.targetPin), h("td", {}, signalName(w.signal))));
   }
   table.append(tb);
   const safety = h("div", { cls: "card sev-error safety" },
@@ -380,10 +385,28 @@ function stepWiring(t: IspTarget): Node[] {
   const notes = h("ul", { cls: "notes" });
   for (const n of t.notes) notes.append(h("li", {}, n));
   return [
-    h("h2", {}, `Wire the programmer to the ${t.name}`),
-    h("p", { cls: "hint" }, "Connect each pin of the healthy programmer board to the matching pin of the faulty board."),
+    h("h2", {}, `Wire the healthy board to the faulty ${t.name}`),
+    h("p", { cls: "hint" }, "Connect each coloured wire from the pin on the healthy board (left) to the pin on the faulty board (right), exactly as drawn. Click the diagram to enlarge it."),
     safety, mapBox, table, notes, checkLabel,
   ];
+}
+
+/** The wiring diagram filling the window, for reading the pin names. */
+function showBigDiagram(t: IspTarget): void {
+  const dlg = h("dialog", { cls: "wiring-big" });
+  const close = h("button", { type: "button", cls: "primary" }, "Close");
+  close.addEventListener("click", () => dlg.close());
+  dlg.append(buildWiringMap(t), h("div", { cls: "wiring-big-bar" }, h("span", { cls: "hint" }, `Wiring for the ${t.name}. Press Esc to close.`), close));
+  dlg.addEventListener("close", () => {
+    dlg.remove();
+    setStatus("Wiring diagram closed. Click it to enlarge again.");
+  });
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg) dlg.close();
+  });
+  document.body.append(dlg);
+  dlg.showModal();
+  setStatus("Wiring diagram enlarged. Press Esc or Close to go back.");
 }
 
 function diagCard(d: Diagnosis): HTMLElement {

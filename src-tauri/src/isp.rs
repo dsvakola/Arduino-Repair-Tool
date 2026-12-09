@@ -446,4 +446,19 @@ mod tests {
     }
 
     use std::path::Path;
+
+    /// The wiring diagram is drawn and checked from src/ui/isp-wires.json, so it must list
+    /// exactly the wires defined here.
+    #[test]
+    fn wiring_diagram_data_matches() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ui/isp-wires.json");
+        let text = std::fs::read_to_string(path).expect("isp-wires.json");
+        let file: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        let here: Vec<serde_json::Value> = targets()
+            .iter()
+            .map(|t| serde_json::json!({ "id": t.id, "wires": t.wires }))
+            .collect();
+        assert_eq!(file, serde_json::Value::Array(here));
+    }
 }

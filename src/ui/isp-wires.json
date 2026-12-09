@@ -1,0 +1,122 @@
+[
+  {
+    "id": "uno-r3",
+    "wires": [
+      {
+        "signal": "sck",
+        "programmerPin": "D13",
+        "targetPin": "D13"
+      },
+      {
+        "signal": "miso",
+        "programmerPin": "D12",
+        "targetPin": "D12"
+      },
+      {
+        "signal": "mosi",
+        "programmerPin": "D11",
+        "targetPin": "D11"
+      },
+      {
+        "signal": "reset",
+        "programmerPin": "D10",
+        "targetPin": "RESET"
+      },
+      {
+        "signal": "gnd",
+        "programmerPin": "GND",
+        "targetPin": "GND"
+      }
+    ]
+  },
+  {
+    "id": "uno-smd",
+    "wires": [
+      {
+        "signal": "sck",
+        "programmerPin": "D13",
+        "targetPin": "D13"
+      },
+      {
+        "signal": "miso",
+        "programmerPin": "D12",
+        "targetPin": "D12"
+      },
+      {
+        "signal": "mosi",
+        "programmerPin": "D11",
+        "targetPin": "D11"
+      },
+      {
+        "signal": "reset",
+        "programmerPin": "D10",
+        "targetPin": "RES"
+      },
+      {
+        "signal": "gnd",
+        "programmerPin": "GND",
+        "targetPin": "GND"
+      }
+    ]
+  },
+  {
+    "id": "nano",
+    "wires": [
+      {
+        "signal": "sck",
+        "programmerPin": "D13",
+        "targetPin": "D13"
+      },
+      {
+        "signal": "miso",
+        "programmerPin": "D12",
+        "targetPin": "D12"
+      },
+      {
+        "signal": "mosi",
+        "programmerPin": "D11",
+        "targetPin": "D11"
+      },
+      {
+        "signal": "reset",
+        "programmerPin": "D10",
+        "targetPin": "RST"
+      },
+      {
+        "signal": "gnd",
+        "programmerPin": "GND",
+        "targetPin": "GND"
+      }
+    ]
+  },
+  {
+    "id": "mega",
+    "wires": [
+      {
+        "signal": "sck",
+        "programmerPin": "D13",
+        "targetPin": "D52 (SCK)"
+      },
+      {
+        "signal": "miso",
+        "programmerPin": "D12",
+        "targetPin": "D50 (MISO)"
+      },
+      {
+        "signal": "mosi",
+        "programmerPin": "D11",
+        "targetPin": "D51 (MOSI)"
+      },
+      {
+        "signal": "reset",
+        "programmerPin": "D10",
+        "targetPin": "RESET"
+      },
+      {
+        "signal": "gnd",
+        "programmerPin": "GND",
+        "targetPin": "GND"
+      }
+    ]
+  }
+]

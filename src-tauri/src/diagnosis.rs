@@ -43,6 +43,35 @@ pub fn chip_name(sig: &str) -> Option<&'static str> {
     }
 }
 
+/// The board a student would recognise, from the chip found by the bootloader check and
+/// the USB identity of the port. A clone's USB chip (CH340, FTDI, CP210x) is named in brackets.
+pub fn identified_board(
+    usb_guess: Option<&str>,
+    signature: &str,
+    baud: Option<u32>,
+) -> Option<String> {
+    let g = usb_guess.unwrap_or("");
+    let board = match signature.to_ascii_uppercase().as_str() {
+        "1E9801" => "Arduino Mega 2560",
+        "1E950F" if g.starts_with("Arduino Uno R3") => "Arduino Uno R3",
+        "1E950F" if baud == Some(57600) => "Arduino Nano (old bootloader)",
+        "1E950F" if g.starts_with("FTDI") => "Arduino Nano",
+        "1E950F" => "Arduino Uno or Nano",
+        "1E9307" => "ATmega8 board",
+        "1E9514" => "ATmega328 board",
+        "1E9516" => "ATmega328PB board",
+        "1E9406" | "1E940B" => "ATmega168 board",
+        _ => return None,
+    };
+    let usb_chip = ["CH340", "FTDI", "CP210x"]
+        .into_iter()
+        .find(|c| g.starts_with(c));
+    Some(match usb_chip {
+        Some(c) => format!("{board} ({c})"),
+        None => board.to_string(),
+    })
+}
+
 /// Bootloader settings to try, most likely first for the guessed board.
 pub fn plan(board_guess: Option<&str>) -> Vec<Attempt> {
     let uno = Attempt {
@@ -395,6 +424,7 @@ pub fn diagnose(port: &PortInfo, probe: Option<&ProbeResult>) -> Diagnosis {
     if p.responded {
         let chip = p.chip.clone().unwrap_or_else(|| "an AVR chip".into());
         let sig = p.signature.clone().unwrap_or_default();
+        let board = identified_board(port.board_guess.as_deref(), &sig, p.baud);
         let mut steps = vec![if p.blink_supported {
             "Upload the Blink test to confirm the board runs a sketch.".to_string()
         } else {
@@ -406,7 +436,14 @@ pub fn diagnose(port: &PortInfo, probe: Option<&ProbeResult>) -> Diagnosis {
         return Diagnosis {
             severity: Severity::Ok,
             title: "Board is healthy".into(),
-            cause: format!("The bootloader on {name} answered. Chip: {chip} (signature {sig})."),
+            cause: match board {
+                Some(b) => format!(
+                    "The bootloader on {name} answered. Board: {b}, chip {chip} (signature {sig})."
+                ),
+                None => {
+                    format!("The bootloader on {name} answered. Chip: {chip} (signature {sig}).")
+                }
+            },
             steps,
             next: if p.blink_supported {
                 NextAction::UploadTest
@@ -679,5 +716,36 @@ mod tests {
         assert!(!res.responded);
         assert_eq!(res.outcome, Outcome::PortError);
         assert_eq!(res.attempts, 1);
+    }
+
+    #[test]
+    fn boards_are_named_from_the_chip() {
+        let ch340 = Some("CH340 board (clone Uno or Nano)");
+        assert_eq!(
+            identified_board(ch340, "1e9801", Some(115200)).as_deref(),
+            Some("Arduino Mega 2560 (CH340)")
+        );
+        assert_eq!(
+            identified_board(ch340, "1E950F", Some(115200)).as_deref(),
+            Some("Arduino Uno or Nano (CH340)")
+        );
+        assert_eq!(
+            identified_board(ch340, "1E950F", Some(57600)).as_deref(),
+            Some("Arduino Nano (old bootloader) (CH340)")
+        );
+        assert_eq!(
+            identified_board(Some("Arduino Uno R3"), "1E950F", Some(115200)).as_deref(),
+            Some("Arduino Uno R3")
+        );
+        assert_eq!(
+            identified_board(Some("FTDI board (Nano or similar)"), "1E950F", Some(115200))
+                .as_deref(),
+            Some("Arduino Nano (FTDI)")
+        );
+        assert_eq!(
+            identified_board(None, "1E9307", None).as_deref(),
+            Some("ATmega8 board")
+        );
+        assert_eq!(identified_board(ch340, "123456", None), None);
     }
 }

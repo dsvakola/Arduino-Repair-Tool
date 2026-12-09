@@ -1,7 +1,7 @@
 {
   "name": "arduino-repair-tool",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
@@ -9,7 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:editor": "node src/editor/syntax.check.ts && node src/editor/editing.check.ts"
+    "test:editor": "node src/editor/syntax.check.ts && node src/editor/editing.check.ts && node src/ui/wiringart.check.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
