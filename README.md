@@ -6,6 +6,8 @@ Developed by: Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidya
 Website: [vsa.edu.in/software](https://vsa.edu.in/software/)
 Email: softinquiry@vsa.edu.in
 
+<p><a href="https://apps.microsoft.com/detail/9N4496WQX1N1"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get Arduino Repair Tool from Microsoft"/></a></p>
+
 ![Diagnose screen](design/store-assets/screenshots/01-diagnose.png)
 
 ## What it does
@@ -41,7 +43,7 @@ Chip replacement is advised for the Uno R3 only (removable DIP chip).
 
 ## Using it
 
-1. Run the installer or the portable EXE.
+1. Install it from the [Microsoft Store](https://apps.microsoft.com/detail/9N4496WQX1N1), or run the installer or the portable EXE.
 2. Connect the board and press **Diagnose board**.
 3. If the main chip does not answer, open **ISP repair** and follow the steps.
 
