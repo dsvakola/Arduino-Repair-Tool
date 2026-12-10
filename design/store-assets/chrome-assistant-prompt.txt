@@ -1,0 +1,116 @@
+Finish my Microsoft Partner Center submission for the app "Arduino Repair Tool" (Store ID 9N4496WQX1N1), Submission 1 (the existing draft), in the Chrome tab where I am already signed in.
+
+RULES
+- Work only in this existing draft. Pricing and availability, Age ratings and Packages are already Complete: do not change them.
+- Type every text exactly as given below. After filling each page, click its Save button and check the page shows no error.
+- NEVER click "Submit for certification", "Submit to the Store" or "Publish". Never create or delete a submission, product, language or add-on (adding the English (United States) listing language is the only exception). Never enter a password.
+- You cannot upload files from my PC: skip every upload control (screenshots, logos) and list them at the end so I can upload them myself.
+- If a field limit shown on the page blocks a text, or anything is unclear, stop and ask me.
+- At the end, report which fields you filled, which are still empty, and any validation error.
+
+=== 1. PROPERTIES ===
+- Leave Category as Education and the second category as Productivity. Subcategory: pick "Teaching tools" or "Study aids" if offered, otherwise leave it empty.
+- Privacy policy question: keep "Yes, my product uses personal information" (Partner Center needs this to show the URL box because the app declares runFullTrust).
+- Keep "Provide privacy policy URL" selected and enter:
+  https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md
+- Leave the support contact, Display mode and Product declarations as they are.
+- System requirements (if shown): Memory minimum 4 GB, recommended 8 GB; Architecture minimum and recommended x64. Leave the others blank.
+- Additional system requirements (if there is a text box), minimum:
+  Needs an Arduino board (Uno R3, Uno SMD, Nano, Mega 2560 or Uno R4) connected by a USB data cable. Bootloader repair needs a second, healthy Arduino Uno R3 and five jumper wires. Verifying and uploading your own sketches needs the Arduino IDE (1.8 or 2) or arduino-cli installed.
+- Save. The section must show Complete.
+
+=== 2. STORE LISTINGS: English (United States) ===
+Open Store listings. If no language is listed, add English (United States). Open it and fill:
+
+Product name: Arduino Repair Tool (select the reserved name)
+
+Description:
+Arduino Repair Tool is a Windows tool for Arduino boards. It finds out why a board does not work and repairs it when the bootloader is missing. It was made by Vidyasagar Academy for students, teachers and electronics labs.
+
+Diagnose a board in one click
+Choose the board's COM port and press Diagnose. The app checks what Windows sees on USB and asks the board's bootloader to answer. It can tell apart a charge-only cable, a missing driver (CH340 and others), a busy port, a missing bootloader and a healthy board, then gives clear step-by-step advice. The check only reads from the board.
+
+Repair the bootloader with a second board
+A guided ISP repair turns a healthy Arduino Uno R3 into a programmer and burns a fresh bootloader into the faulty board (Uno R3, Uno SMD, Nano or Mega 2560). Illustrated wiring diagrams show every wire in its own colour. The connection is tested before anything is written, the chip can be backed up first, and every write asks for confirmation.
+
+Prove it works
+The Blink test uploads a fast blink (100 ms). Boards ship with the slow one-second blink, so the fast blink shows that a new program was written.
+
+Write and upload your own code
+A simple code editor with Arduino-style colours, line numbers and a right-click menu. Paste a sketch, verify it and upload it to the board you checked. It uses the Arduino IDE or arduino-cli already installed on the computer.
+
+Made for classrooms
+- Nothing is selected for you: you always choose which board is checked or written to.
+- Boards plugged in or pulled out are noticed automatically.
+- A built-in Help explains every step, with the wiring diagrams.
+- Works offline. No account, no data collection.
+
+Supported boards: Arduino Uno R3, Uno (SMD), Nano, Mega 2560, and Uno R4 Minima / WiFi (diagnosis and Blink test). Clone boards with a CH340 USB chip are supported once their driver is installed.
+
+Trademark notice: Arduino is a registered trademark of its respective owner. Arduino Repair Tool is independent software by Vidyasagar Academy for Arduino boards. It is not affiliated with, sponsored or endorsed by Arduino. ATmega and AVR are trademarks of Microchip Technology Inc.
+
+Privacy policy: https://github.com/dsvakola/Arduino-Repair-Tool/blob/main/privacy-policy.md
+
+What's new in this version:
+First release of Arduino Repair Tool by Vidyasagar Academy. Diagnose an Arduino board in one click and learn whether the cable, driver, port or bootloader is at fault. Repair a missing bootloader with a second, healthy Uno R3 using guided, illustrated wiring diagrams. Prove the repair with a fast Blink test. Write, verify and upload your own sketches in a built-in code editor. Includes a complete Help with every wiring diagram. Works offline and collects no data.
+
+Product features (one per line):
+Diagnose USB, driver, port and bootloader problems
+Burn a new bootloader with a healthy Uno R3 as ISP programmer
+Illustrated, colour-coded wiring diagrams
+Connection test and chip backup before writing
+Fast Blink test to prove the repair
+Code editor: verify and upload sketches
+Boards plugged in or removed are noticed automatically
+Built-in Help window for students and teachers
+Works offline, collects no data
+
+Short description (if the field is shown):
+Diagnose and repair Arduino boards: bootloader repair, Blink test and a simple code editor.
+
+Search terms (7, one per box):
+Arduino repair
+bootloader
+ISP programmer
+ArduinoISP
+Arduino Uno
+Arduino Nano
+Mega 2560
+
+Copyright and trademark info (limit 200 characters):
+© 2026 Vidyasagar Academy. Arduino is a registered trademark of its respective owner. This app is not affiliated with or endorsed by Arduino.
+
+Additional license terms:
+Includes avrdude and dfu-util (GNU GPL 2.0 or later) and BOSSA bossac (BSD licence), used unmodified. Their licences and source code addresses are listed in the app under About > Third-party notices and source code. Source code of Arduino Repair Tool (GPL-3.0): https://github.com/dsvakola/Arduino-Repair-Tool
+
+Developed by: Prof. Dattaraj S. Vidyasagar & Prof. Yash D. Vidyasagar, for Vidyasagar Academy
+
+Screenshots (Desktop): SKIP the upload; I will upload these four files myself, in this order. If caption boxes appear after my upload, the captions are:
+  E:\Claude\Arduino Repair Tool\design\store-assets\screenshots\01-diagnose.png
+    Caption: Plug in a board and run one check: the app tells you whether the USB link and the bootloader are working.
+  E:\Claude\Arduino Repair Tool\design\store-assets\screenshots\02-isp-choose-board.png
+    Caption: Repair a board with a dead bootloader using a second, healthy Uno R3 as the programmer, in six guided steps.
+  E:\Claude\Arduino Repair Tool\design\store-assets\screenshots\03-help-how-repair-works.png
+    Caption: Built-in Help in its own window, so you can read it beside the main window while you work.
+  E:\Claude\Arduino Repair Tool\design\store-assets\screenshots\04-help-wiring-diagram.png
+    Caption: Clear wiring diagrams for Uno R3, Uno SMD, Nano and Mega 2560: five wires, no 5V wire.
+
+Store logos (optional): SKIP; I will upload them myself:
+  1:1 App tile icon (300 x 300): E:\Claude\Arduino Repair Tool\design\store-assets\AppTileIcon-300.png
+  1:1 Box art (2160 x 2160): E:\Claude\Arduino Repair Tool\design\store-assets\BoxArt-2160.png
+
+Leave trailers, Xbox images and other optional fields empty. Save. (Store listings shows Complete only after I upload at least one screenshot.)
+
+=== 3. SUBMISSION OPTIONS ===
+- Publishing hold options: "Publish this submission as soon as it passes certification".
+- Notes for certification:
+Arduino Repair Tool diagnoses and repairs Arduino microcontroller boards over USB serial (COM) ports. It works offline and needs no account.
+Testing without hardware: start the app; the main window shows "No board found. Connect a board with a USB cable." Help (F1) opens the built-in Help in its own window with wiring diagrams. About shows version and credits. "Write & Upload Code" needs a COM port to be chosen first. The ISP repair tab can be stepped through to the programmer-board page without hardware.
+Testing with hardware: connect an Arduino Uno R3 with a USB data cable, choose its COM port and press "Diagnose board". The bundled avrdude reads the bootloader; nothing is written without a confirmation dialog.
+The app bundles the open-source command-line tools avrdude, dfu-util and bossac, which it runs to talk to boards over COM and USB DFU.
+- Restricted capabilities: if a box asks why the app uses runFullTrust, enter:
+Arduino Repair Tool is a classic Win32 desktop application (Tauri/WebView2) packaged as MSIX. It needs full trust to open USB serial (COM) ports and to run the bundled open-source command-line programmers avrdude, dfu-util and bossac, which read and write the flash memory of Arduino boards connected by USB. It makes no network connections, collects no data and does not install drivers or services.
+- Save.
+
+=== 4. FINAL CHECK ===
+Go back to the Application overview. Report the status of every section, which fields are still empty (screenshots, logos) and any error message. Do NOT click "Submit for certification".

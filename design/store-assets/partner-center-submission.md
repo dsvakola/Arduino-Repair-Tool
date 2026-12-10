@@ -48,7 +48,7 @@ Every field Partner Center asks for, filled in. Items marked **DECIDE** need you
 | Memory | 4 GB | 8 GB |
 | Other | One free USB port; Microsoft Edge WebView2 Runtime (built into Windows 11 and current Windows 10) | Two USB ports for the ISP repair (healthy and faulty board) |
 
-Hardware notes to enter as text: *Needs an Arduino board (Uno R3, Uno SMD, Nano, Mega 2560 or Uno R4) connected by a USB data cable. Bootloader repair needs a second, healthy Arduino Uno R3 and five jumper wires. Verifying and uploading your own sketches needs the Arduino IDE 2 or arduino-cli installed.*
+Hardware notes to enter as text: *Needs an Arduino board (Uno R3, Uno SMD, Nano, Mega 2560 or Uno R4) connected by a USB data cable. Bootloader repair needs a second, healthy Arduino Uno R3 and five jumper wires. Verifying and uploading your own sketches needs the Arduino IDE (1.8 or 2) or arduino-cli installed.*
 
 ## 4. Age ratings (IARC questionnaire)
 
@@ -80,7 +80,7 @@ Expected rating: **IARC 3+ / Everyone** in all regions.
 **Description:** paste the "Description" section of `store-description.md` (it already ends with the trademark notice).
 
 **What's new in this version (0.2.1):**
-> The Help now opens in its own window, so you can read it beside the main window while you work. The About box is now a proper dialog that keeps the main window locked until it is closed. New icon, a built-in Help with every wiring diagram and its wire table, and a clear trademark notice.
+> First release of Arduino Repair Tool by Vidyasagar Academy. Diagnose an Arduino board in one click and learn whether the cable, driver, port or bootloader is at fault. Repair a missing bootloader with a second, healthy Uno R3 using guided, illustrated wiring diagrams. Prove the repair with a fast Blink test. Write, verify and upload your own sketches in a built-in code editor. Includes a complete Help with every wiring diagram. Works offline and collects no data.
 
 **Product features** (one per line, up to 20):
 - Diagnose USB, driver, port and bootloader problems
@@ -146,5 +146,5 @@ The tools are used unmodified and run as separate programs, so the app itself is
 3. **Markets**: all markets or a smaller list.
 4. **Accessibility declaration**: tick or leave unticked.
 5. **Trademark**: the Store may still question "Arduino" in the product name. The listing, the app and the About box all say it is independent and not endorsed. If the Store objects, the fallback names are "Repair Tool for Arduino Boards" or "Board Repair Tool (for Arduino)". Name reservations are free, so you could reserve one now as a backup.
-6. **Privacy policy text**: it now also mentions the Help window position file (see `privacy-policy.md`); confirm it.
+6. **Privacy policy text**: read `privacy-policy.md` once and confirm it.
 7. **Run the Windows App Certification Kit** on the MSIX before uploading (see README, "Microsoft Store package").
